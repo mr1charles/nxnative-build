@@ -1,0 +1,130 @@
+name: Build shared app parts
+# One shared iPhone app (LNPANDY/NX2Apple, MIT) for several games. part=shell builds the empty app; part=game builds one game's framework
+# and its data image. The parts are put together off this repo. Same privacy rules as build-upstream.yml: the public log names no game,
+# the results and the full log go to a DRAFT release, no artifacts, no caches. src is a neutral number (a release ID of the private repo).
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        type: choice
+        options: [shell, game]
+      src:
+        description: "game: release ID(s) in the private repo, separated by commas"
+        type: string
+        default: ""
+      out_name:
+        description: "Name of the draft release for the result, a neutral name"
+        type: string
+      nx2_sha:
+        description: "LNPANDY/NX2Apple commit"
+        type: string
+        default: a662f8f5cb247851ba1db746252129a2f8382f28
+permissions:
+  contents: write
+jobs:
+  part:
+    if: github.actor == github.repository_owner
+    runs-on: xcode-27
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: NX2Apple and its engine, with our upgrades
+        env:
+          NX2_SHA: ${{ inputs.nx2_sha }}
+        run: |
+          git init -q "$RUNNER_TEMP/nx2" && cd "$RUNNER_TEMP/nx2"
+          git fetch -q --depth 1 https://github.com/LNPANDY/NX2Apple.git "$NX2_SHA" && git checkout -q FETCH_HEAD
+          [ ! -f "$GITHUB_WORKSPACE/patches/nx2-shell.patch" ] || git apply "$GITHUB_WORKSPACE/patches/nx2-shell.patch"
+          python3 tools/engine.py sync | tail -1
+          cd engine && git apply --index "$GITHUB_WORKSPACE/patches/nx2-upgrades.patch"
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "Our upgrades"
+      - uses: actions/setup-dotnet@v4   # nx_extract needs the 10.0 runtime
+        if: inputs.part == 'game'
+        with:
+          dotnet-version: '10.0.x'
+      - name: Tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version; df -h / | tail -1
+          brew install xcodegen zstd glslang spirv-cross >/dev/null
+          xcodebuild -downloadComponent MetalToolchain >/dev/null
+          python3 -m pip install -q --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
+      - name: Shared app
+        if: inputs.part == 'shell'
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"; cd "$RUNNER_TEMP/nx2"
+          python3 tools/build_shell_template.py --out "$RUNNER_TEMP/tpl/DmShell.app"
+          COPYFILE_DISABLE=1 tar -C "$RUNNER_TEMP/tpl" --zstd -cf "$RUNNER_TEMP/out/shell.tar.zst" DmShell.app
+      - name: Fetch keys and game (quiet)
+        if: inputs.part == 'game'
+        env:
+          PROD_KEYS_B64: ${{ secrets.PROD_KEYS_B64 }}
+          GH_TOKEN: ${{ secrets.GAMES_REPO_TOKEN }}
+          SRC: ${{ inputs.src }}
+        run: |
+          test -n "$PROD_KEYS_B64" && test -n "$GH_TOKEN"; [[ "$SRC" =~ ^[0-9]+(,[0-9]+)*$ ]]
+          umask 077; G="$RUNNER_TEMP/game"; mkdir -p "$G"
+          echo "$PROD_KEYS_B64" | base64 -d > "$RUNNER_TEMP/prod.keys"
+          for rid in ${SRC//,/ }; do
+            gh api "repos/mr1charles/nxnative-games/releases/$rid/assets" --paginate --jq '.[]|"\(.id) \(.name)"' | while read -r id name; do
+              gh api -H "Accept: application/octet-stream" "repos/mr1charles/nxnative-games/releases/assets/$id" > "$G/$name"
+            done
+          done
+          for p0 in "$G"/*.part00; do
+            [ -e "$p0" ] || continue
+            b="${p0%.part00}"; mv "$p0" "$b"
+            for p in "$b".part[0-9][0-9]; do [ -e "$p" ] || continue; cat "$p" >> "$b"; rm -f "$p"; done
+          done
+          for n in "$G"/*_????????????????_*.nsp "$G"/*_????????????????_*.xci; do   # NAME_<16 hex>_vN.nsp -> "NAME [ID][vN].nsp" (asset names cannot hold brackets)
+            [ -e "$n" ] || continue
+            x="${n##*.}"; b=$(basename "$n" ".$x"); id=$(echo "$b" | grep -oE '[0-9A-Fa-f]{16}' | head -1); [ -n "$id" ] || continue
+            mv "$n" "$G/${b%%_*} [$id][${b##*_}].$x"
+          done
+          echo "game files: $(ls "$G" | wc -l), $(du -sh "$G" | cut -f1)"
+      - name: Game framework and data image (output goes to the private log only)
+        if: inputs.part == 'game'
+        run: |
+          G="$RUNNER_TEMP/game"; O="$RUNNER_TEMP/out"; mkdir -p "$O"; set +e
+          (
+            set -e
+            python3 "$RUNNER_TEMP/nx2/engine/scripts/build_ipa_from_nsp.py" "$G" -k "$RUNNER_TEMP/prod.keys" --shell-framework "$G/fw" --gpu none --progress lines
+            rm -f "$G"/*.nsp "$G"/*.xci
+            J=$(ls "$G"/fw/.msl-cache/*.json); cat "$J"; find "$G" -size +20M -exec ls -l {} +
+            IMG=$(find "$G" -name 'romfs*.img' -size +1M | head -1); test -n "$IMG"; test "$(find "$G" -name 'romfs*.img' -size +1M | wc -l)" -eq 1
+            python3 -I - "$J" "$IMG" "$RUNNER_TEMP/nx2/engine/dm/tools/romfs_image.py" <<'PY'
+          import json, subprocess, sys
+          m = json.load(open(sys.argv[1]))
+          cmd = [sys.executable, '-I', sys.argv[3], '--append-msl', sys.argv[2], m['lib_path'], '--gfx-api', m['gfx_api']]
+          if m.get('chain'): cmd += ['--chain', m['chain']]
+          if m.get('multi_program'): cmd += ['--multi-program']
+          subprocess.run(cmd, check=True)
+          PY
+            python3 -I "$RUNNER_TEMP/nx2/engine/dm/tools/romfs_image.py" --inspect-msl "$IMG"
+            (cd "$G/fw" && COPYFILE_DISABLE=1 tar --zstd -cf "$O/fw.tar.zst" DmGame*.framework)
+            shasum -a 256 "$IMG" | cut -d' ' -f1 > "$O/image.sha256"
+            split -b 1900m "$IMG" "$O/image.part"
+          ) > "$RUNNER_TEMP/pack.log" 2>&1
+          rc=$?; rm -f "$RUNNER_TEMP/prod.keys"; echo "exit code $rc, results: $(ls "$O" | wc -l)"; exit $rc
+      - name: Results to the draft release (quiet)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT_NAME: ${{ inputs.out_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          [ ! -f "$RUNNER_TEMP/pack.log" ] || gzip -c "$RUNNER_TEMP/pack.log" > "$RUNNER_TEMP/out/log-$GITHUB_RUN_ID.gz"
+          rid=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[]|select(.draft and .name==\"$OUT_NAME\")|.id" | head -1)
+          [ -n "$rid" ] || rid=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$OUT_NAME-tag" -f name="$OUT_NAME" -F draft=true --jq .id)
+          test -n "$rid"
+          for f in "$RUNNER_TEMP"/out/*; do
+            [ -e "$f" ] || continue
+            curl -sS --fail --retry 3 --retry-all-errors -o /dev/null -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              -T "$f" "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$rid/assets?name=$(basename "$f")"
+          done
+      - name: Wipe game data from the runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/game" "$RUNNER_TEMP/out" "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/pack.log"
