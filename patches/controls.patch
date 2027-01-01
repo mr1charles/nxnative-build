@@ -1,9 +1,9 @@
 diff --git a/dm/ios/Sources/ControlsScreen.swift b/dm/ios/Sources/ControlsScreen.swift
 new file mode 100644
-index 00000000..3e227d3a
+index 00000000..61336724
 --- /dev/null
 +++ b/dm/ios/Sources/ControlsScreen.swift
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
 +// The Controls screen: what each button presses, separately for the touch gamepad, controllers and a keyboard (DmGamepad.m dm_map_*). Opened from the
 +// settings screen and from the in-game menu; a pick is saved and applies at once.
 +import SwiftUI
@@ -68,6 +68,7 @@ index 00000000..3e227d3a
 +    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
 +    weak var shown: UIViewController?
 +    let screen = DmHostingController(rootView: ControlsScreen { shown?.dismiss(animated: true) })
++    screen.overrideUserInterfaceStyle = .dark
 +    shown = screen
 +    top.present(screen, animated: true)
 +}
@@ -90,7 +91,7 @@ index 66ee2356..df350e0c 100644
  bool dm_setting_live(const char *env, const char *value);   // front_ios.m: value NULL asks whether the running game takes env at once; otherwise applies it
  #ifdef __cplusplus
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index 504faa60..a733fcc1 100644
+index 504faa60..e53e8705 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
 @@ -45,12 +45,27 @@ static uint64_t g_touch_btn, g_shake_btn, g_kbd_btn;
@@ -254,7 +255,7 @@ index 504faa60..a733fcc1 100644
 +        UIButton *doneButton = [UIButton buttonWithConfiguration:dc primaryAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [weakSelf setEditing:NO]; }]];
 +        UILabel *hint = [UILabel new]; hint.text = @"Drag to move"; hint.textColor = UIColor.whiteColor; hint.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
 +        _editBar = [[UIStackView alloc] initWithArrangedSubviews:@[resetButton, hint, doneButton]];
-+        _editBar.spacing = 12; _editBar.alignment = UIStackViewAlignmentCenter;
++        _editBar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; _editBar.spacing = 12; _editBar.alignment = UIStackViewAlignmentCenter;
 +        [self addSubview:_editBar];
 +    } else [self showMenu];
 +    [self setNeedsLayout];
