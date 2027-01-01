@@ -97,10 +97,11 @@ jobs:
           G="$RUNNER_TEMP/game"; O="$RUNNER_TEMP/out"; mkdir -p "$O"; set +e
           (
             set -e
-            python3 "$RUNNER_TEMP/nx2/engine/scripts/build_ipa_from_nsp.py" "$G" -k "$RUNNER_TEMP/prod.keys" --shell-framework "$G/fw" --gpu none --progress lines
+            python3 "$RUNNER_TEMP/nx2/engine/scripts/build_ipa_from_nsp.py" "$G" -k "$RUNNER_TEMP/prod.keys" --shell-framework "$G/fw" --gpu none --progress lines | tee "$RUNNER_TEMP/build.log"
             rm -f "$G"/*.nsp "$G"/*.xci
             J=$(ls "$G"/fw/.msl-cache/*.json); cat "$J"; find "$G" -size +20M -exec ls -l {} +
-            IMG=$(find "$G" -name 'romfs*.img' -size +1M | head -1); test -n "$IMG"; test "$(find "$G" -name 'romfs*.img' -size +1M | wc -l)" -eq 1
+            (cd "$G/fw" && COPYFILE_DISABLE=1 tar --zstd -cf "$O/fw.tar.zst" DmGame*.framework)
+            IMG=$(sed -n 's/^.*\] game files: \(\/.*\.img\)$/\1/p' "$RUNNER_TEMP/build.log" | tail -1); echo "image: $IMG"; test -s "$IMG"
             python3 -I - "$J" "$IMG" "$RUNNER_TEMP/nx2/engine/dm/tools/romfs_image.py" <<'PY'
           import json, subprocess, sys
           m = json.load(open(sys.argv[1]))
@@ -110,7 +111,6 @@ jobs:
           subprocess.run(cmd, check=True)
           PY
             python3 -I "$RUNNER_TEMP/nx2/engine/dm/tools/romfs_image.py" --inspect-msl "$IMG"
-            (cd "$G/fw" && COPYFILE_DISABLE=1 tar --zstd -cf "$O/fw.tar.zst" DmGame*.framework)
             shasum -a 256 "$IMG" | cut -d' ' -f1 > "$O/image.sha256"
             split -b 1900m "$IMG" "$O/image.part"
           ) > "$RUNNER_TEMP/pack.log" 2>&1
@@ -133,4 +133,4 @@ jobs:
           done
       - name: Wipe game data from the runner
         if: always()
-        run: rm -rf "$RUNNER_TEMP/game" "$RUNNER_TEMP/out" "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/pack.log"
+        run: rm -rf "$RUNNER_TEMP/game" "$RUNNER_TEMP/out" "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/pack.log" "$RUNNER_TEMP/build.log"
