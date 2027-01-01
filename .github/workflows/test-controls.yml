@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [types, simulator, baseline]   # baseline: the same tests without the patch
+        part: [types, simulator]
     if: github.actor == github.repository_owner
     runs-on: xcode-27
     timeout-minutes: 60
@@ -34,13 +34,21 @@ jobs:
       - name: Patch and tools
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
-          [ '${{ matrix.part }}' = baseline ] || git -C up apply "$PWD/self/patches/controls.patch"
+          git -C up apply "$PWD/self/patches/controls.patch"
       - name: Type-check all iOS Swift sources
         if: matrix.part == 'types'
         working-directory: up/dm/ios
         run: |
           xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios26.0-simulator -import-objc-header Sources/DmIOS-Bridging-Header.h \
             -Xcc -I../host -Xcc -ISources $(sed -n 's/^ *- path: \(.*\.swift\)$/\1/p' project.yml) Sources/*.swift
+      - name: Compile the changed engine files for the iPhone
+        if: matrix.part == 'types'
+        working-directory: up/dm
+        run: |
+          for f in host/hle_os.c host/hle_thread.c host/hle_sdk16.c gfx/nvn/hle_nvn.c ios/Sources/front_ios.m; do
+            echo "$f"; arc=; [ "${f##*.}" = m ] && arc=-fobjc-arc
+            xcrun --sdk iphoneos clang -fsyntax-only $arc -mcpu=apple-m1 -target arm64-apple-ios26.0 -Werror=implicit-function-declaration -Ihost -Igfx -Igfx/nvn -Igfx/tex -Iios/Sources -I. "$f" > "$RUNNER_TEMP/cc.log" 2>&1 || { grep -A3 'error' "$RUNNER_TEMP/cc.log" | head -40; exit 1; }
+          done
       - name: Simulator tests
         if: matrix.part != 'types'
         working-directory: up/dm/ios/tests/duo
