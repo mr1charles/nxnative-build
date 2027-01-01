@@ -47,7 +47,7 @@ jobs:
         run: |
           for f in host/hle_os.c host/hle_thread.c host/hle_sdk16.c gfx/nvn/hle_nvn.c ios/Sources/front_ios.m; do
             echo "$f"; arc=; [ "${f##*.}" = m ] && arc=-fobjc-arc
-            xcrun --sdk iphoneos clang -fsyntax-only $arc -mcpu=apple-m1 -target arm64-apple-ios26.0 -Werror=implicit-function-declaration -Ihost -Igfx -Igfx/nvn -Igfx/tex -Iios/Sources -I. "$f" > "$RUNNER_TEMP/cc.log" 2>&1 || { grep -A3 'error' "$RUNNER_TEMP/cc.log" | head -40; exit 1; }
+            xcrun --sdk iphoneos clang -fsyntax-only $arc -mcpu=apple-m1 -target arm64-apple-ios26.0 -Werror=implicit-function-declaration -Ihost -Igfx -Igfx/nvn -Igfx/nvn/include -Igfx/tex -Iios/Sources -I. "$f" > "$RUNNER_TEMP/cc.log" 2>&1 || { grep -A3 'error' "$RUNNER_TEMP/cc.log" | head -40; exit 1; }
           done
       - name: Simulator tests
         if: matrix.part != 'types'
