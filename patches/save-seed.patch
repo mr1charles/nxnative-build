@@ -1,0 +1,17 @@
+--- a/dm/ios/Sources/main.m
++++ b/dm/ios/Sources/main.m
+@@ -240,6 +240,14 @@
+     NSString *dm = program_env();
+     if (!dm) { romfs_identity_report(doc); fprintf(stderr, "boot: game files not found (Documents/romfs.img, Documents/romfs or <App>/romfs)\n"); dm_session_events_end_boot_failed(); return 0; }
+     setenv("DM_SAVE", [doc stringByAppendingPathComponent:@"save"].fileSystemRepresentation, 0);
++    // A save packed in the app (<App>/save_seed) is the starting save; an existing Documents/save is never touched
++    NSString *seed = [res stringByAppendingPathComponent:@"save_seed"], *save = [doc stringByAppendingPathComponent:@"save"], *part = [doc stringByAppendingPathComponent:@"save.seed"];
++    if ([fm fileExistsAtPath:seed] && ![fm fileExistsAtPath:save]) {
++        NSError *seed_err = nil;
++        [fm removeItemAtPath:part error:nil];
++        bool seeded = [fm copyItemAtPath:seed toPath:part error:&seed_err] && [fm moveItemAtPath:part toPath:save error:&seed_err];
++        fprintf(stderr, "boot: packed save %s\n", seeded ? "installed" : seed_err.localizedDescription.UTF8String);
++    }
+     setenv("DM_TEMP", [doc stringByAppendingPathComponent:@"temp"].fileSystemRepresentation, 0);
+     setenv("DM_ALBUM_DIR", [doc stringByAppendingPathComponent:@"album"].fileSystemRepresentation, 0);   // local album screenshots (hle_album.c), visible in Files; created lazily on first save
+     setenv("DM_SDCARD", [doc stringByAppendingPathComponent:@"sdmc"].fileSystemRepresentation, 0);   // SD card (hle_fs.c MountSdCard), visible in Files; created lazily on first mount
