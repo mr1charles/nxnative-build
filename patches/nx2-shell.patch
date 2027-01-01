@@ -1,0 +1,428 @@
+diff --git a/frontend-ios/Sources/ShellUI/TouchControlsPreview.swift b/frontend-ios/Sources/ShellUI/TouchControlsPreview.swift
+index c5a6602..53eb5a7 100644
+--- a/frontend-ios/Sources/ShellUI/TouchControlsPreview.swift
++++ b/frontend-ios/Sources/ShellUI/TouchControlsPreview.swift
+@@ -13,6 +13,8 @@ struct TouchPadPreviewGeometry: Equatable {
+         case drop(CGPoint, CGFloat, tipRight: Bool, label: String)
+         case pill(CGRect, label: String)
+         case dpad(CGPoint, CGFloat)
++        /// One arm (up, down, left, right) of the cross at a centre, moved from its place in it.
++        case arm(CGPoint, CGFloat, Int, CGPoint)
+         case ring(CGPoint, CGFloat, knob: CGFloat)
+     }
+ 
+@@ -37,7 +39,9 @@ struct TouchPadPreviewGeometry: Equatable {
+         var out: [Shape] = []
+         for (i, name) in ["A", "B", "X", "Y"].enumerated() { out.append(.circle(g.faceKey[i], g.faceR, label: name)) }
+         out.append(.ring(g.stick, g.stickR, knob: g.knobR))
+-        if g.full { out.append(.dpad(g.dpad, g.dpadR)) }
++        if g.full && !g.dpadSplit { out.append(.dpad(g.dpad, g.dpadR)) }
++        if g.full && g.dpadSplit { for i in 0..<4 { out.append(.arm(g.dpad, g.dpadR, i, g.armOff[i])) } }
++        if g.full && g.rstickR > 0 { out.append(.ring(g.rstick, g.rstickR, knob: g.rstickR * g.knobR / g.stickR)) }
+         for (i, name) in ["ZL", "L", "ZR", "R"].enumerated() { out.append(.drop(g.drop[i], g.dropR[i], tipRight: i >= 2, label: name)) }
+         if g.full { for (i, name) in ["L3", "R3"].enumerated() { out.append(.circle(g.click[i], g.clickR, label: name)) } }
+         for (i, name) in ["−", "+"].enumerated() { out.append(.pill(g.pill[i], label: name)) }
+@@ -49,7 +53,7 @@ struct TouchPadPreviewGeometry: Equatable {
+     static func bounds(_ shape: Shape) -> CGRect {
+         switch shape {
+         case .circle(let c, let r, _), .ring(let c, let r, _): CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
+-        case .drop, .dpad: PadDrawing.outline(shape).boundingRect
++        case .drop, .dpad, .arm: PadDrawing.outline(shape).boundingRect
+         case .pill(let rect, _): rect
+         }
+     }
+@@ -111,6 +115,7 @@ enum PadDrawing {
+         case .drop(let c, let r, let right, let name): dropPath(c, r, right, round: dropRound(r, name))
+         case .pill(let rect, _): Path(roundedRect: rect, cornerRadius: rect.height / 2)
+         case .dpad(let c, let r): dpadPath(c, r)
++        case .arm(let c, let r, let i, let off): dpadPath(CGPoint(x: c.x + off.x, y: c.y + off.y), r, turns: [[0, 2, 3, 1][i]])
+         }
+     }
+ 
+@@ -133,10 +138,10 @@ enum PadDrawing {
+         return Path(path)
+     }
+ 
+-    static func dpadPath(_ c: CGPoint, _ r: CGFloat) -> Path {
++    static func dpadPath(_ c: CGPoint, _ r: CGFloat, turns: [Int] = [0, 1, 2, 3]) -> Path {
+         let w = r * 17 / 48, inner = r * 11 / 48, round = r / 8 // 6*u, where the engine's D-pad radius is 48*u
+         let path = CGMutablePath()
+-        for turn in 0..<4 {
++        for turn in turns {
+             let angle = CGFloat(turn) * .pi / 2, cs = cos(angle), sn = sin(angle)
+             let local: [CGPoint] = [CGPoint(x: -w, y: -r), CGPoint(x: w, y: -r), CGPoint(x: w, y: -(inner + w)), CGPoint(x: 0, y: -inner), CGPoint(x: -w, y: -(inner + w))]
+             let v = local.map { CGPoint(x: c.x + $0.x * cs - $0.y * sn, y: c.y + $0.x * sn + $0.y * cs) }
+@@ -166,8 +171,8 @@ enum PadDrawing {
+         case .pill(let rect, let name):
+             key(Path(roundedRect: rect, cornerRadius: rect.height / 2))
+             label(name, CGPoint(x: rect.midX, y: rect.midY), rect.height * 0.64)
+-        case .dpad(let c, let r):
+-            key(dpadPath(c, r))
++        case .dpad, .arm:
++            key(outline(shape))
+         }
+     }
+ }
+diff --git a/frontend-ios/Sources/ShellUI/TouchLayout.swift b/frontend-ios/Sources/ShellUI/TouchLayout.swift
+index b7b364e..7e42003 100644
+--- a/frontend-ios/Sources/ShellUI/TouchLayout.swift
++++ b/frontend-ios/Sources/ShellUI/TouchLayout.swift
+@@ -20,12 +20,17 @@ public struct TouchLayout: Equatable, Sendable {
+     }
+ 
+     /// The controls that move, in the engine's order (the order it places them). `face` is the whole diamond, `a b x y` one key of
+-    /// it, from where the diamond is. The layout button does not move.
++    /// it, from where the diamond is, `up down left right` one arm of the D-pad likewise. The layout button does not move.
+     public enum Control: String, CaseIterable, Sendable {
+-        case face, a, b, x, y, stick, dpad, zl, l, zr, r, l3, r3, minus, plus
+-        /// Drawn in this layout (the D-pad, L3 and R3 only in 3D).
+-        public func drawn(full: Bool) -> Bool { full || ![.dpad, .l3, .r3].contains(self) }
++        case face, a, b, x, y, stick, dpad, zl, l, zr, r, l3, r3, minus, plus, up, down, left, right, rstick
++        /// Drawn in this layout (the D-pad, L3, R3 and the right stick only in 3D).
++        public func drawn(full: Bool) -> Bool { full || ![.dpad, .l3, .r3, .up, .down, .left, .right, .rstick].contains(self) }
+         public var isFaceKey: Bool { [.a, .b, .x, .y].contains(self) }
++        /// 0...3 for an arm of the D-pad: up, down, left, right.
++        var arm: Int? { [Control.up, .down, .left, .right].firstIndex(of: self) }
++        /// The whole this control is a part of: the diamond of a key, the D-pad of an arm.
++        var group: Control? { isFaceKey ? .face : arm != nil ? .dpad : nil }
++        var isGroup: Bool { self == .face || self == .dpad }
+     }
+ 
+     public struct Offset: Equatable, Hashable, Sendable {
+diff --git a/frontend-ios/Sources/ShellUI/TouchLayoutEditing.swift b/frontend-ios/Sources/ShellUI/TouchLayoutEditing.swift
+index 0626de4..3f867da 100644
+--- a/frontend-ios/Sources/ShellUI/TouchLayoutEditing.swift
++++ b/frontend-ios/Sources/ShellUI/TouchLayoutEditing.swift
+@@ -14,20 +14,20 @@ struct TouchLayoutEditing: Equatable {
+     var screen: PadScreen
+     var size = "medium"
+     var stick = "corner"
+-    /// A B X Y move as one diamond. Off, each key moves on its own (the engine keeps the diamond for a key that does not fit).
++    /// A B X Y move as one diamond, and the D-pad as one cross. Off, each key and each arm moves on its own (the engine keeps the diamond for a key that does not fit).
+     var together = true
+ 
+     func geometry(_ l: TouchLayout) -> PadGeo { PadGeo.make(screen, full: kind.full, size: size, stick: stick, layout: l) }
+     var geo: PadGeo { geometry(layout) }
+ 
+-    /// The control a touch on `c` moves: the whole diamond while its keys move together.
+-    func mover(_ c: Control) -> Control { together && c.isFaceKey ? .face : c }
++    /// The control a touch on `c` moves: the whole diamond or D-pad while their parts move together.
++    func mover(_ c: Control) -> Control { together ? c.group ?? c : c }
+     func offset(_ c: Control) -> Offset { layout[kind, c] }
+-    /// Away from its built-in place: a key also when the diamond moved.
+-    func isMoved(_ c: Control) -> Bool { !offset(c).isZero || (c.isFaceKey && !offset(.face).isZero) || (c == .face && Control.allCases.contains { $0.isFaceKey && !offset($0).isZero }) }
++    /// Away from its built-in place: a key also when the diamond moved, an arm when the D-pad did.
++    func isMoved(_ c: Control) -> Bool { !offset(c).isZero || c.group.map { !offset($0).isZero } == true || Control.allCases.contains { $0.group == c && !offset($0).isZero } }
+ 
+-    /// The controls whose place a move of `c` may change: `c` itself, and the four keys when the diamond moves.
+-    private func follows(_ other: Control, _ c: Control) -> Bool { other == c || (c == .face && other.isFaceKey) }
++    /// The controls whose place a move of `c` may change: `c` itself, and the parts of a diamond or D-pad that moves.
++    private func follows(_ other: Control, _ c: Control) -> Bool { other == c || other.group == c }
+ 
+     /// The arrangement with `c` at `o`, when the engine puts it there and leaves every other control where it is. nil: rejected.
+     func trying(_ c: Control, _ o: Offset) -> TouchLayout? {
+@@ -38,6 +38,10 @@ struct TouchLayoutEditing: Equatable {
+         // No other control may lose its place, a key of the diamond included.
+         if !after.dropped.subtracting(before.dropped).isEmpty { return nil }
+         for other in Control.allCases where other.drawn(full: kind.full) && !follows(other, c) {
++            if other == .rstick && !before.moved.contains(.rstick) {   // the unmoved ring may shrink for another control, not vanish
++                if before.rstickR > 0 && after.rstickR <= 0 { return nil }
++                continue
++            }
+             if !Self.same(before.anchor(other), after.anchor(other)) { return nil }
+         }
+         return normalized(l, c)
+@@ -95,7 +99,7 @@ struct TouchLayoutEditing: Equatable {
+     mutating func putBack(_ c: Control) {
+         let m = mover(c)
+         layout[kind, m] = .zero
+-        if m == .face { for k in Control.allCases where k.isFaceKey { layout[kind, k] = .zero } }
++        for k in Control.allCases where k.group == m { layout[kind, k] = .zero }
+         prune()
+     }
+     /// Every control of this layout back to its built-in place.
+@@ -108,7 +112,7 @@ struct TouchLayoutEditing: Equatable {
+     }
+ 
+     /// Where control `c` may go: the safe area, or for the bottom corners the area reaching halfway into the side insets.
+-    func allowedArea(_ c: Control) -> CGRect? { geo.box(of: mover(c) == .face ? .face : c)?.within }
++    func allowedArea(_ c: Control) -> CGRect? { geo.box(of: mover(c))?.within }
+ 
+     /// The drawn control at a point of the screen, the nearest within `slop` points of its shape.
+     func control(at p: CGPoint, slop: CGFloat) -> Control? {
+diff --git a/frontend-ios/Sources/ShellUI/TouchLayoutEditorModel.swift b/frontend-ios/Sources/ShellUI/TouchLayoutEditorModel.swift
+index a07ab37..d5590ff 100644
+--- a/frontend-ios/Sources/ShellUI/TouchLayoutEditorModel.swift
++++ b/frontend-ios/Sources/ShellUI/TouchLayoutEditorModel.swift
+@@ -69,6 +69,7 @@ import UIKit
+         let targetScreen = k.split ? (upright ?? .proMaxPortrait) : sideways
+         editing = TouchLayoutEditing(layout: store.touchLayout, kind: k, screen: targetScreen,
+                                      size: activeConfig.size, stick: activeConfig.stick)
++        editing.together = false   // every control on its own; the toolbar's switch moves the diamond or the D-pad as one
+     }
+ 
+     var activeOrientation: ShellSettingsStore.TouchOrientation {
+@@ -253,6 +254,7 @@ import UIKit
+     func setTogether(_ on: Bool) {
+         editing.together = on
+         if !on, selected == .face { selected = .a }
++        if !on, selected == .dpad { selected = .up }
+         held = false
+         rejected = false
+         invalidPlacement = false
+diff --git a/frontend-ios/Sources/ShellUI/TouchLayoutEditorView+Drawing.swift b/frontend-ios/Sources/ShellUI/TouchLayoutEditorView+Drawing.swift
+index 4b3c4a9..ae3d75a 100644
+--- a/frontend-ios/Sources/ShellUI/TouchLayoutEditorView+Drawing.swift
++++ b/frontend-ios/Sources/ShellUI/TouchLayoutEditorView+Drawing.swift
+@@ -13,7 +13,7 @@ extension TouchLayoutEditorView {
+         return bounce
+     }
+ 
+-    /// The active control and the controls that move with it: the diamond's keys while they move together.
++    /// The active control and the controls that move with it: the diamond's keys or the D-pad's arms while they move together.
+     func isActive(_ c: TouchLayout.Control, _ active: TouchLayout.Control?) -> Bool {
+         guard let active else { return false }
+         return model.editing.mover(c) == model.editing.mover(active)
+@@ -99,7 +99,9 @@ extension TouchLayoutEditorView {
+         case .x: [.circle(g.faceKey[2], g.faceR, label: "X")]
+         case .y: [.circle(g.faceKey[3], g.faceR, label: "Y")]
+         case .stick: [.ring(g.stick, g.stickR, knob: g.knobR)]
+-        case .dpad: [.dpad(g.dpad, g.dpadR)]
++        case .dpad: (0..<4).map { .arm(g.dpad, g.dpadR, $0, g.armOff[$0]) }
++        case .up, .down, .left, .right: [.arm(g.dpad, g.dpadR, c.arm!, g.armOff[c.arm!])]
++        case .rstick: [.ring(g.rstick, g.rstickR, knob: g.rstickR * g.knobR / g.stickR)]
+         case .zl, .l, .zr, .r:
+             [.drop(g.drop[PadGeo.dropIndex(c)], g.dropR[PadGeo.dropIndex(c)], tipRight: c == .zr || c == .r, label: c.title)]
+         case .l3: [.circle(g.click[0], g.clickR, label: "L3")]
+diff --git a/frontend-ios/Sources/ShellUI/TouchLayoutEditorView.swift b/frontend-ios/Sources/ShellUI/TouchLayoutEditorView.swift
+index 46b6614..4fd1bec 100644
+--- a/frontend-ios/Sources/ShellUI/TouchLayoutEditorView.swift
++++ b/frontend-ios/Sources/ShellUI/TouchLayoutEditorView.swift
+@@ -386,7 +386,7 @@ struct TouchLayoutEditorView: View {
+     }
+ 
+     private func selectedToolbarWidth(for selected: TouchLayout.Control) -> CGFloat {
+-        let count: CGFloat = selected == .face || selected.isFaceKey ? 2 : 1
++        let count: CGFloat = selected.isGroup || selected.group != nil ? 2 : 1
+         return count * 44 + (count - 1) * 8 + 12
+     }
+ 
+@@ -395,7 +395,7 @@ struct TouchLayoutEditorView: View {
+         HStack(spacing: 8) {
+             selectedReset.labelStyle(.iconOnly).frame(width: 44, height: 44)
+ 
+-            if selected == .face || selected.isFaceKey {
++            if selected.isGroup || selected.group != nil {
+                 Toggle(isOn: Binding(get: { model.together }, set: { if !ignoresPress() { model.setTogether($0) } })) {
+                     Image(systemName: "square.on.square.squareshape.controlhandles")
+                         .foregroundStyle(model.together ? Color.black : Color.white)
+@@ -404,7 +404,7 @@ struct TouchLayoutEditorView: View {
+                 .buttonStyle(.glass)
+                 .frame(width: 44, height: 44)
+                 .tint(ShellPalette.cream)
+-                .accessibilityLabel(ShellStrings.text("Move A B X Y together"))
++                .accessibilityLabel((selected.group ?? selected) == .dpad ? TouchLayout.Control.dpad.title : ShellStrings.text("Move A B X Y together"))
+                 .accessibilityIdentifier("touchLayout.together")
+                 .shellTarget("lay.row.\(Self.togetherRow)") { model.setTogether(!model.together) }
+             }
+@@ -429,7 +429,7 @@ struct TouchLayoutEditorView: View {
+     static func canDrag(_ control: TouchLayout.Control, selected: TouchLayout.Control?, together: Bool) -> Bool {
+         guard let selected else { return false }
+         func mover(_ control: TouchLayout.Control) -> TouchLayout.Control {
+-            together && control.isFaceKey ? .face : control
++            together ? control.group ?? control : control
+         }
+         return mover(control) == mover(selected)
+     }
+@@ -474,7 +474,7 @@ struct TouchLayoutEditorView: View {
+     /// One element per control over the picture: VoiceOver names it and moves it with its actions, a controller focuses it (A picks it
+     /// up). They take no touches, the drag above does.
+     private func accessibilityElements(_ g: PadGeo, k: CGFloat) -> some View {
+-        let controls = model.together ? [TouchLayout.Control.face] + g.drawnControls.filter { !$0.isFaceKey } : g.drawnControls
++        let controls = model.together ? TouchLayout.Control.allCases.filter { $0.isGroup && $0.drawn(full: g.full) } + g.drawnControls.filter { $0.group == nil } : g.drawnControls
+         return ForEach(controls, id: \.self) { c in accessibilityElement(c, g, k: k) }
+     }
+ 
+@@ -582,6 +582,11 @@ extension TouchLayout.Control {
+         case .r3: "R3"
+         case .minus: ShellStrings.text("Minus")
+         case .plus: ShellStrings.text("Plus")
++        case .up: ShellStrings.text("D-pad") + " ↑"
++        case .down: ShellStrings.text("D-pad") + " ↓"
++        case .left: ShellStrings.text("D-pad") + " ←"
++        case .right: ShellStrings.text("D-pad") + " →"
++        case .rstick: ShellStrings.text("Right stick")
+         }
+     }
+ }
+diff --git a/frontend-ios/Sources/ShellUI/TouchPadGeometry.swift b/frontend-ios/Sources/ShellUI/TouchPadGeometry.swift
+index dab7790..fbc8f51 100644
+--- a/frontend-ios/Sources/ShellUI/TouchPadGeometry.swift
++++ b/frontend-ios/Sources/ShellUI/TouchPadGeometry.swift
+@@ -64,7 +64,8 @@ struct PadGeo: Equatable {
+         var box: CGRect { isRect ? rect : CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r) }
+     }
+     // dm_pad_shapes ids.
+-    static let shapeFace = 0, shapeStick = 4, shapeDpad = 5, shapeDrop = 6, shapeTip = 10, shapeClick = 14, shapePill = 16, shapeSwap = 18
++    static let shapeFace = 0, shapeStick = 4, shapeDpad = 5, shapeDrop = 6, shapeTip = 10, shapeClick = 14, shapePill = 16, shapeSwap = 18,
++               shapeArm = 19, shapeRstick = 23
+ 
+     var u: CGFloat = 0
+     var safe: CGRect = .null, corner: CGRect = .null
+@@ -73,6 +74,8 @@ struct PadGeo: Equatable {
+     var face: CGPoint = .zero, faceGap: CGFloat = 0, faceR: CGFloat = 0, faceHitR: CGFloat = 0
+     var stick: CGPoint = .zero, stickR: CGFloat = 0, knobR: CGFloat = 0
+     var dpad: CGPoint = .zero, dpadR: CGFloat = 0, armW: CGFloat = 0, armIn: CGFloat = 0
++    var armOff: [CGPoint] = Array(repeating: .zero, count: 4), dpadSplit = false                                // up, down, left, right
++    var rstick: CGPoint = .zero, rstickR: CGFloat = 0                                                           // radius 0: no room, not drawn
+     var drop: [CGPoint] = Array(repeating: .zero, count: 4), dropR: [CGFloat] = Array(repeating: 0, count: 4)   // ZL, L, ZR, R
+     var click: [CGPoint] = [.zero, .zero], clickR: CGFloat = 0                                                   // L3, R3
+     var pill: [CGRect] = [.zero, .zero]                                                                          // −, +
+@@ -210,11 +213,20 @@ struct PadGeo: Equatable {
+         return CGPoint(x: drop[i].x + d * cos(a), y: drop[i].y + d * sin(a))
+     }
+ 
++    /// dm_pad_arm: the middle of an arm of the D-pad, `armR` the circle around it.
++    func arm(_ i: Int) -> CGPoint {
++        let d = (dpadR + armIn) / 2
++        return CGPoint(x: dpad.x + armOff[i].x + (i == 2 ? -d : i == 3 ? d : 0), y: dpad.y + armOff[i].y + (i == 0 ? -d : i == 1 ? d : 0))
++    }
++    var armR: CGFloat { (dpadR - armIn) / 2 }
++
+     var shapes: [Shape] {
+         var out: [Shape] = []
+         for i in 0..<4 { out.append(Shape(c: faceKey[i], r: faceR, within: customBounds ?? corner, id: Self.shapeFace + i)) }
+         out.append(Shape(c: stick, r: stickR, within: customBounds ?? corner, id: Self.shapeStick))
+-        if full { out.append(Shape(c: dpad, r: hypot(dpadR, armW), within: customBounds ?? corner, id: Self.shapeDpad)) }
++        if full && !dpadSplit { out.append(Shape(c: dpad, r: hypot(dpadR, armW), within: customBounds ?? corner, id: Self.shapeDpad)) }
++        if full && dpadSplit { for i in 0..<4 { out.append(Shape(c: arm(i), r: armR, within: customBounds ?? corner, id: Self.shapeArm + i)) } }
++        if full && rstickR > 0 { out.append(Shape(c: rstick, r: rstickR, within: customBounds ?? corner, id: Self.shapeRstick)) }
+         for i in 0..<4 {
+             out.append(Shape(c: drop[i], r: dropR[i], within: customBounds ?? safe, id: Self.shapeDrop + i))
+             out.append(Shape(c: dropTip(i), r: 0, within: customBounds ?? safe, id: Self.shapeTip + i))
+@@ -296,7 +308,9 @@ struct PadGeo: Equatable {
+         case .x: id == shapeFace + 2
+         case .y: id == shapeFace + 3
+         case .stick: id == shapeStick
+-        case .dpad: id == shapeDpad
++        case .dpad: id == shapeDpad || (id >= shapeArm && id < shapeArm + 4)
++        case .up, .down, .left, .right: id == shapeArm + c.arm!
++        case .rstick: id == shapeRstick
+         case .l3: id == shapeClick
+         case .r3: id == shapeClick + 1
+         case .minus: id == shapePill
+@@ -317,6 +331,8 @@ struct PadGeo: Equatable {
+         case .y: shift(&faceKey[3])
+         case .stick: shift(&stick)
+         case .dpad: shift(&dpad)
++        case .up, .down, .left, .right: shift(&armOff[c.arm!]); dpadSplit = true
++        case .rstick: shift(&rstick)
+         case .l3: shift(&click[0])
+         case .r3: shift(&click[1])
+         case .minus: shift(&pill[0].origin)
+@@ -353,6 +369,9 @@ struct PadGeo: Equatable {
+             let b = s.box; within = s.within
+             x0 = min(x0, b.minX); y0 = min(y0, b.minY); x1 = max(x1, b.maxX); y1 = max(y1, b.maxY)
+         }
++        if within == nil, let i = c.arm, full {   // an arm still in the cross: the engine sees the D-pad whole, the editor picks the arm
++            return (CGRect(x: arm(i).x - armR, y: arm(i).y - armR, width: 2 * armR, height: 2 * armR), customBounds ?? corner)
++        }
+         guard let within else { return nil }
+         return (CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0), within)
+     }
+@@ -363,9 +382,9 @@ struct PadGeo: Equatable {
+ 
+     mutating func arrange(_ offsets: [TouchLayout.Control: TouchLayout.Offset]) {
+         let step = self.step
+-        let want = TouchLayout.Control.allCases.filter { $0.drawn(full: full) && !(offsets[$0]?.isZero ?? true) }
++        let want = TouchLayout.Control.allCases.filter { $0 != .rstick && $0.drawn(full: full) && !(offsets[$0]?.isZero ?? true) }
+         for round in 0..<2 {
+-            var todo = want.filter { $0.isFaceKey == (round == 1) }
++            var todo = want.filter { ($0.group != nil) == (round == 1) }
+             var progress = true
+             while !todo.isEmpty && progress {
+                 progress = false
+@@ -384,6 +403,28 @@ struct PadGeo: Equatable {
+         }
+     }
+ 
++    /// dm_pad_place_rstick: the right stick's ring, placed last, smaller when it is crowded and not at all when there is no room.
++    mutating func placeRstick(_ o: TouchLayout.Offset) {
++        func movedFit(_ g: PadGeo) -> Bool { g.moved.allSatisfy { g.controlFits($0) } }
++        for r in stride(from: CGFloat(48), through: 30, by: -2) {
++            var t = self
++            t.rstick = portrait ? CGPoint(x: safe.minX + safe.width * 0.72 + faceGap + faceR + (6 + r) * u, y: safe.minY + safe.height * 0.58)
++                                : Self.side(corner, right: true, 231 * u, corner.maxY - 64 * u)
++            t.rstickR = r * u
++            if r == 48 && !o.isZero {
++                var m = t
++                m.move(.rstick, CGFloat(o.dx) * step, CGFloat(o.dy) * step)
++                let d = m.clamp(.rstick)
++                m.move(.rstick, d.dx, d.dy)
++                m.moved.insert(.rstick)
++                if movedFit(m) { self = m; return }
++                dropped.insert(.rstick); t.dropped = dropped
++            }
++            let s = t.shapes, me = s.first { $0.id == Self.shapeRstick }!
++            if Self.inside(me) && !s.contains(where: { $0.id != me.id && Self.overlap(me, $0) }) && movedFit(t) { self = t; return }
++        }
++    }
++
+     /// What the engine draws for this layout: `dm_pad_geo` with the player's options.
+     static func make(_ screen: PadScreen, full: Bool, size: String = "medium", stick: String = "corner", layout: TouchLayout = TouchLayout()) -> PadGeo {
+         var g = placed(screen, full: full, size: size, stick: stick)
+@@ -392,6 +433,7 @@ struct PadGeo: Equatable {
+         }
+         let kind = TouchLayout.Kind.of(full: full, split: g.region.separated)
+         if !layout.isEmpty(kind) { g.arrange(layout.moved(kind)) }
++        if full { g.placeRstick(layout[kind, .rstick]) }
+         return g
+     }
+ 
+@@ -407,6 +449,8 @@ struct PadGeo: Equatable {
+         case .y: faceKey[3]
+         case .stick: stick
+         case .dpad: dpad
++        case .up, .down, .left, .right: arm(c.arm!)
++        case .rstick: rstick
+         case .l3: click[0]
+         case .r3: click[1]
+         case .minus: CGPoint(x: pill[0].midX, y: pill[0].midY)
+@@ -414,8 +458,8 @@ struct PadGeo: Equatable {
+         case .zl, .l, .zr, .r: drop[Self.dropIndex(c)]
+         }
+     }
+-    /// The controls drawn in this layout, the diamond as its four keys.
++    /// The controls drawn in this layout, the diamond as its four keys and the D-pad as its four arms.
+     var drawnControls: [TouchLayout.Control] {
+-        TouchLayout.Control.allCases.filter { $0 != .face && $0.drawn(full: full) }
++        TouchLayout.Control.allCases.filter { !$0.isGroup && $0.drawn(full: full) && ($0 != .rstick || rstickR > 0) }
+     }
+ }
+diff --git a/frontend-ios/Tests/ShellUITests/TouchLayoutTests.swift b/frontend-ios/Tests/ShellUITests/TouchLayoutTests.swift
+index 625a902..7ae6440 100644
+--- a/frontend-ios/Tests/ShellUITests/TouchLayoutTests.swift
++++ b/frontend-ios/Tests/ShellUITests/TouchLayoutTests.swift
+@@ -149,6 +149,22 @@ import Testing
+         #expect(e.layout.isEmpty, "putting the diamond back also puts its keys back")
+     }
+ 
++    @Test func everyArmOfTheDpadAndTheRightStickMoveOnTheirOwn() {
++        var e = editing()
++        #expect(e.mover(.up) == .dpad)
++        e.together = false
++        let before = e.geo
++        #expect(before.rstickR == 48 && before.drawnControls.contains(.rstick) && !before.drawnControls.contains(.dpad))
++        let up = e.nudge(.up, dx: 0, dy: -1), ring = e.nudge(.rstick, dx: 0, dy: -1)
++        #expect(up == .moved && ring == .moved)
++        #expect(e.geo.dpadSplit && e.geo.arm(0).y < before.arm(0).y && e.geo.arm(1) == before.arm(1) && e.geo.rstick.y < before.rstick.y)
++        #expect(e.control(at: e.geo.arm(2), slop: 4) == .left && e.control(at: e.geo.rstick, slop: 4) == .rstick)
++        #expect(e.layout.encoded == "1;3d/up:0,-1/rstick:0,-1")
++        e.together = true
++        e.putBack(.left)
++        #expect(!e.isMoved(.up) && e.isMoved(.rstick), "putting the D-pad back also puts its arms back")
++    }
++
+     @Test func resetIsOneLayoutOnly() {
+         var e = editing(.twoD)
+         _ = e.nudge(.l, dx: 1, dy: 1)

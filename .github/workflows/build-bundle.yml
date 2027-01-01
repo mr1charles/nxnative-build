@@ -53,6 +53,11 @@ jobs:
           brew install xcodegen zstd glslang spirv-cross >/dev/null
           xcodebuild -downloadComponent MetalToolchain >/dev/null
           python3 -m pip install -q --break-system-packages lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
+      - name: Touch control tests
+        if: inputs.part == 'shell'
+        run: |
+          cd "$RUNNER_TEMP/nx2/engine/dm/ios/tests" && python3 test_pad_geometry.py
+          cd "$RUNNER_TEMP/nx2/frontend-ios" && swift test --filter 'Touch' 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' | tail -60
       - name: Shared app
         if: inputs.part == 'shell'
         run: |
