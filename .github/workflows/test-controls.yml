@@ -1,0 +1,54 @@
+name: Test the controls patch
+# Simulator tests of patches/controls.patch on a pinned seedds/nxnative commit, with its own test app. No game data is involved.
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        type: string
+        default: 1e33142ff576c3259f2fead9ecc98e4d6c92eee1
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.actor == github.repository_owner
+    runs-on: xcode-27
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: self
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: seedds/nxnative
+          ref: ${{ inputs.source_sha }}
+          path: up
+          persist-credentials: false
+      - name: Patch and tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          git -C up apply "$PWD/self/patches/controls.patch"
+          brew install xcodegen >/dev/null
+      - name: Type-check all iOS Swift sources
+        working-directory: up/dm/ios
+        run: |
+          xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios26.0-simulator -import-objc-header Sources/DmIOS-Bridging-Header.h \
+            -Xcc -I../host -Xcc -ISources $(sed -n 's/^ *- path: \(.*\.swift\)$/\1/p' project.yml) Sources/*.swift
+      - name: Simulator tests
+        working-directory: up/dm/ios/tests/duo
+        run: |
+          xcodegen generate --spec project.yml >/dev/null
+          DEV=$(xcrun simctl list devices available | grep -E 'iPhone 17( Pro)? \(' | head -1 | grep -oE '[0-9A-F-]{36}')
+          mkdir -p "$RUNNER_TEMP/shots"
+          TEST_RUNNER_SHOT_DIR="$RUNNER_TEMP/shots" xcodebuild test -project DuoHarness.xcodeproj -scheme DuoHarness -destination "platform=iOS Simulator,id=$DEV" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || rc=$?
+          grep -E 'error:|failed|Executed|TEST ' "$RUNNER_TEMP/test.log" | head -60
+          exit ${rc:-0}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
