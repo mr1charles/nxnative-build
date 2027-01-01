@@ -1,3 +1,15 @@
+diff --git a/frontend-ios/Sources/ShellHost/ShellInGameMenu.swift b/frontend-ios/Sources/ShellHost/ShellInGameMenu.swift
+index 29b9596..4409e61 100644
+--- a/frontend-ios/Sources/ShellHost/ShellInGameMenu.swift
++++ b/frontend-ios/Sources/ShellHost/ShellInGameMenu.swift
+@@ -17,6 +17,7 @@ public enum ShellInGameMenu {
+         "DM_AUDIO_MIX",
+         "DM_AUDIO_MUTE",
+         "DM_METAL_HUD",
++        "DM_SPEED",
+     ]
+ 
+     public struct Item: Codable, Equatable, Sendable {
 diff --git a/frontend-ios/Sources/ShellUI/TouchControlsPreview.swift b/frontend-ios/Sources/ShellUI/TouchControlsPreview.swift
 index c5a6602..53eb5a7 100644
 --- a/frontend-ios/Sources/ShellUI/TouchControlsPreview.swift
@@ -399,6 +411,27 @@ index dab7790..fbc8f51 100644
 +        TouchLayout.Control.allCases.filter { !$0.isGroup && $0.drawn(full: full) && ($0 != .rstick || rstickR > 0) }
      }
  }
+diff --git a/frontend-ios/Tests/ShellHostTests/ShellInGameMenuTests.swift b/frontend-ios/Tests/ShellHostTests/ShellInGameMenuTests.swift
+index b89d583..61a3fcd 100644
+--- a/frontend-ios/Tests/ShellHostTests/ShellInGameMenuTests.swift
++++ b/frontend-ios/Tests/ShellHostTests/ShellInGameMenuTests.swift
+@@ -24,6 +24,7 @@ import ShellUI
+         {"env":"DM_VIEWPORT_SCALE","kind":"range","section":"Game","label":"Picture size","note":"","default":"1.00","min":0.6,"max":1.0,"step":0.05,"needs":"DM_VIEWPORT_CUSTOM=1"},
+         {"env":"DM_VIEWPORT_X","kind":"range","section":"Game","label":"Horizontal position","note":"","default":"0","min":-1.0,"max":1.0,"step":0.25,"needs":"DM_VIEWPORT_CUSTOM=1"},
+         {"env":"DM_VIEWPORT_Y","kind":"range","section":"Game","label":"Vertical position","note":"","default":"0","min":-1.0,"max":1.0,"step":0.25,"needs":"DM_VIEWPORT_CUSTOM=1"},
++        {"env":"DM_SPEED","kind":"choice","section":"Game","label":"Game speed","note":"","default":"1.0","options":[["1.0","1×"],["2.0","2×"],["4.0","4×"],["5.0","5×"]]},
+         {"env":"DM_LANG","kind":"choice","section":"Game","label":"Game language","note":"","default":"en-US","options":[["en-US","American English"],["ja","Japanese"]]},
+         {"env":"DM_RENDER_SCALE","kind":"range","section":"Performance","label":"Render scale","note":"","default":"1.0","min":0.5,"max":1.5,"step":0.05}
+       ]
+@@ -38,7 +39,7 @@ import ShellUI
+             "DM_OPMODE",
+             "DM_PICTURE_FIT",
+             "DM_VIEWPORT_CUSTOM", "DM_VIEWPORT_SCALE", "DM_VIEWPORT_X", "DM_VIEWPORT_Y",
+-            "DM_ROTATION", "DM_SHOW_FPS", "DM_AUDIO_MIX", "DM_AUDIO_MUTE", "DM_METAL_HUD",
++            "DM_ROTATION", "DM_SHOW_FPS", "DM_AUDIO_MIX", "DM_AUDIO_MUTE", "DM_METAL_HUD", "DM_SPEED",
+         ])
+         let scale = try #require(payload.items.first { $0.env == "DM_VIEWPORT_SCALE" })
+         #expect(scale.min == 0.6 && scale.max == 1.0 && scale.step == 0.05)
 diff --git a/frontend-ios/Tests/ShellUITests/TouchLayoutTests.swift b/frontend-ios/Tests/ShellUITests/TouchLayoutTests.swift
 index 625a902..7ae6440 100644
 --- a/frontend-ios/Tests/ShellUITests/TouchLayoutTests.swift
@@ -426,3 +459,15 @@ index 625a902..7ae6440 100644
      @Test func resetIsOneLayoutOnly() {
          var e = editing(.twoD)
          _ = e.nudge(.l, dx: 1, dy: 1)
+diff --git a/frontend-qt/nspb_qt/win/ios/Launcher.m b/frontend-qt/nspb_qt/win/ios/Launcher.m
+index 38f9707..6160a90 100644
+--- a/frontend-qt/nspb_qt/win/ios/Launcher.m
++++ b/frontend-qt/nspb_qt/win/ios/Launcher.m
+@@ -1161,6 +1161,7 @@ static NSSet<NSString *> *nspb_shell_menu_allowlist(void) {
+             @"DM_AUDIO_MIX",
+             @"DM_AUDIO_MUTE",
+             @"DM_METAL_HUD",
++            @"DM_SPEED",
+         ]];
+     });
+     return s_allow;

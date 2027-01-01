@@ -220,11 +220,32 @@ index bd8bdb0..e739b5b 100644
          // A sleep, and YieldToAnyThread (-2), which takes the thread off its core so that lower-priority threads run there, end its part in a handoff;
          // the other yields (0, -1) pass the core only to threads of its own priority or higher
          if ((ns > 0 || ns == -2) && me && me->nhand) { g_lock(); hand_leave(me); g_unlock(); }
+diff --git a/dm/ios/Sources/DmGameMenu.h b/dm/ios/Sources/DmGameMenu.h
+index 6e08c29..8c2fb41 100644
+--- a/dm/ios/Sources/DmGameMenu.h
++++ b/dm/ios/Sources/DmGameMenu.h
+@@ -23,6 +23,8 @@ void dm_pad_scale_set(int pct);
+ int dm_pad_opacity(void);   // 25, 50, 75 or 100 (percent)
+ void dm_pad_opacity_set(int pct);
+ bool dm_pad_custom_changed(void);   // any touch customization differs from default
++bool dm_pad_edit_offered(void);   // the shared app: it keeps where the controls are
++void dm_pad_edit_start(void);   // the player drags the controls over the running game until Done; the game gets no touch meanwhile
+ void dm_pad_custom_reset(void);   // restores all touch customizations to defaults
+ void dm_gamepad_touch_feedback(bool on);   // DM_TOUCH_HAPTICS
+ bool dm_setting_live(const char *env, const char *value);
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index 3e3f7f9..bce88e0 100644
+index 3e3f7f9..d243da6 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
-@@ -320,10 +320,12 @@ static int cp_handle_key(GCKeyCode code, BOOL pressed);   // Controller applet p
+@@ -40,6 +40,7 @@
+ #include <stdatomic.h>
+ #import "DmLayout.h"
+ #import "DmPadGeometry.h"
++#include <dlfcn.h>
+ #import "DmGameMenu.h"
+ 
+ enum { B_A = 0, B_B, B_X, B_Y, B_LS, B_RS, B_L, B_R, B_ZL, B_ZR, B_PLUS, B_MINUS, B_LEFT, B_UP, B_RIGHT, B_DOWN, B_N };
+@@ -320,10 +321,12 @@ static int cp_handle_key(GCKeyCode code, BOOL pressed);   // Controller applet p
      NSMapTable<UITouch *, NSNumber *> *_owner;     // touch → control (with the key for C_BTN or the stick for C_STICK, << 8)
      UITouch *_stick[2]; CGPoint _stickNow[2];      // the touch holding each stick and where it is now (0 left, 1 right)
      CGPoint _rCentre;                              // the right stick's centre: where its touch landed, dragged along past K_RSTICK_R
@@ -238,7 +259,16 @@ index 3e3f7f9..bce88e0 100644
      CALayer *_hint; CATextLayer *_hintText; NSString *_hintWords;   // the 3D layout's right-stick hint: words only, once per launch (see "The right-stick hint")
      DmMenuButton *_menu;                           // opens the in-game menu (GameMenu.swift)
      UIView *_padHint; CAShapeLayer *_padHintBg;    // controller quit hint below _menu: shown once per launch with keycap pills, fades with _menu
-@@ -427,6 +429,10 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
+@@ -350,6 +353,8 @@ static int cp_handle_key(GCKeyCode code, BOOL pressed);   // Controller applet p
+     unsigned _loggedDropped;                       // the moved controls that kept their place, as last logged
+     UITouch *_game[16];                            // touches on the game's touch screen by finger slot
+     BOOL _ignoreSaved;                             // DM_SAVED_CHOICES=0: start from defaults and leave saved touch preferences alone
++    BOOL _editing; UIStackView *_editBar;          // moving the controls while the game runs (the in-game menu): no touch reaches the game
++    UITouch *_editTouch; int _editControl, _editDx, _editDy; CGPoint _editFrom;   // the finger that holds a control, and the steps it stood at
+     BOOL _swapFace;                                // A/B and X/Y swapped on the touch diamond
+     BOOL _hidden[P_N];                             // hidden touch controls (all shown by default)
+     int _padScaleOverride, _padOpacity;            // per-game size override (0 = follow DM_TOUCH_SIZE, else 80/100/120 %) and opacity (25/50/75/100 %)
+@@ -427,6 +432,10 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
          _knob = shape(_controls);
          CAShapeLayer *in = [CAShapeLayer layer]; in.fillColor = nil; in.strokeColor = k_line.CGColor; in.lineWidth = 1.5;   // inner ring of the knob
          [_knob addSublayer:in];
@@ -249,15 +279,23 @@ index 3e3f7f9..bce88e0 100644
          static NSString *const names[B_N] = {@"A", @"B", @"X", @"Y", @"L3", @"R3", @"L", @"R", @"ZL", @"ZR", @"+", @"−"};
          for (int b = 0; b < B_N; b++) {
              _key[b] = shape(_controls);
-@@ -509,6 +515,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
- - (BOOL)leftStickOn { return !_hidden[P_LSTICK]; }
- - (BOOL)dpadOn { return !_hidden[P_DPAD]; }
- - (BOOL)rightStickOn { return !_hidden[P_RSTICK]; }
+@@ -506,10 +515,11 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
+     [NSNotificationCenter.defaultCenter removeObserver:self];
+ }
+ - (BOOL)controlShown:(int)c { return c >= 0 && c < P_N && !_hidden[c]; }
+-- (BOOL)leftStickOn { return !_hidden[P_LSTICK]; }
+-- (BOOL)dpadOn { return !_hidden[P_DPAD]; }
+-- (BOOL)rightStickOn { return !_hidden[P_RSTICK]; }
+-- (BOOL)stickClicksOn { return !_hidden[P_L3R3]; }
++- (BOOL)leftStickOn { return _editing || !_hidden[P_LSTICK]; }   // while editing every control shows, at the place the geometry gives it
++- (BOOL)dpadOn { return _editing || !_hidden[P_DPAD]; }
++- (BOOL)rightStickOn { return _editing || !_hidden[P_RSTICK]; }
 +- (BOOL)rightRingOn { return self.rightStickOn && self.geo->rstickR > 0; }
- - (BOOL)stickClicksOn { return !_hidden[P_L3R3]; }
++- (BOOL)stickClicksOn { return _editing || !_hidden[P_L3R3]; }
  - (BOOL)customOffered { return !_padOff && !_tap; }
  - (BOOL)swapFace { return _swapFace; }
-@@ -568,6 +575,9 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
+ - (int)envPadScale {
+@@ -568,6 +578,9 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
      _ring.fillColor = _cRingFill.CGColor; _ring.strokeColor = _cLine.CGColor; _ring.shadowOpacity = sh;
      _knob.strokeColor = _cLine.CGColor; _knob.shadowOpacity = sh;
      ((CAShapeLayer *)_knob.sublayers.firstObject).strokeColor = _cLine.CGColor;
@@ -267,15 +305,78 @@ index 3e3f7f9..bce88e0 100644
      for (int b = 0; b < B_N; b++) { _key[b].strokeColor = _cLine.CGColor; _key[b].shadowOpacity = sh; }
      [CATransaction commit];
      [self refresh];
-@@ -628,6 +638,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
+@@ -628,11 +641,70 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
      [CATransaction begin]; [CATransaction setDisableActions:YES];
      for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (b >= B_LEFT ? !self.dpadOn : (isClick(b) && !self.stickClicksOn));
      _ring.hidden = _knob.hidden = _tap || !self.leftStickOn;
 +    _rRing.hidden = _rKnob.hidden = _tap || !self.rightRingOn;
      [CATransaction commit];
  }
++// ---- Moving the controls while the game runs ----
++- (DmPadOptions)editOptions {
++    DmPadOptions o = _layout.separated && self.bounds.size.height > self.bounds.size.width ? _optsPortrait : _opts;
++    if (_padScaleOverride > 0) o.scale = _padScaleOverride / 100.0;
++    return o;
++}
++- (BOOL)editing { return _editing; }
++- (void)setEditing:(BOOL)on {
++    if (on == _editing || (on && !self.customOffered)) return;
++    [self reset];   // release every key first
++    _editing = on; _editTouch = nil;
++    if (on) [self hideHint]; else [self saveArrangement];
++    self.backgroundColor = on ? [UIColor colorWithWhite:0 alpha:0.45] : UIColor.clearColor;
++    if (on && !_editBar) {
++        __weak DmGamepad *weak = self;
++        UIButton *(^button)(NSString *, void (^)(DmGamepad *)) = ^(NSString *title, void (^run)(DmGamepad *)) {
++            UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration]; c.title = title; c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
++            return [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a) { DmGamepad *pad = weak; if (pad) run(pad); }]];
++        };
++        _editBar = [[UIStackView alloc] initWithArrangedSubviews:@[button(@"Reset", ^(DmGamepad *pad) { [pad resetArrangement]; }), button(@"Done", ^(DmGamepad *pad) { [pad setEditing:NO]; })]];
++        _editBar.spacing = 12;
++        [self addSubview:_editBar];
++    }
++    _editBar.hidden = !on;
++    _geoValid = NO;
++    [self applyLayout]; [self setNeedsLayout];
++    LOG("front end: moving the touch controls %s", on ? "on" : "off");
++}
++- (void)resetArrangement {   // the layout on screen only; the other orientation keeps its own
++    int set = _layout.separated ? DM_PAD_SET_3D_SPLIT : DM_PAD_SET_3D;
++    memset(_arrangement.dx[set], 0, sizeof _arrangement.dx[set]); memset(_arrangement.dy[set], 0, sizeof _arrangement.dy[set]);
++    _editTouch = nil; _geoValid = NO; [self setNeedsLayout];
++}
++- (void)saveArrangement {   // where the shell keeps it (ShellSettingsStore.touchLayoutKey), so its own editor and the next start of every game have it
++    if (_ignoreSaved) return;
++    char v[DM_PAD_LAYOUT_MAX + 1]; dm_pad_layout_encode(&_arrangement, v);
++    NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:@"shell-settings"];
++    if (*v) [d setObject:@(v) forKey:@"touchLayout"]; else [d removeObjectForKey:@"touchLayout"];
++    LOG("front end: touch layout saved (%d moved)", dm_pad_layout_count(&_arrangement));
++}
++- (void)editBegan:(NSSet<UITouch *> *)ts {
++    for (UITouch *t in ts) {
++        if (_editTouch) return;
++        CGPoint p = [t locationInView:self]; int c = dm_pad_pick(self.geo, p);
++        if (c < 0) continue;
++        _editTouch = t; _editControl = c; _editFrom = p;
++        dm_pad_edit_begin(self.bounds, self.safeAreaInsets, _layout, self.editOptions, &_arrangement, c, &_editDx, &_editDy);
++        [_touchFeedback impactOccurredWithIntensity:0.6];
++    }
++}
++- (void)editMoved:(NSSet<UITouch *> *)ts {
++    if (!_editTouch || ![ts containsObject:_editTouch]) return;
++    CGPoint p = [_editTouch locationInView:self]; CGFloat step = self.faceR / 2;
++    int dx = _editDx + (int)lrint((p.x - _editFrom.x) / step), dy = _editDy + (int)lrint((p.y - _editFrom.y) / step);
++    if (!dm_pad_edit_move(self.bounds, self.safeAreaInsets, _layout, self.editOptions, &_arrangement, _editControl, dx, dy)) return;   // no room there: it waits at its last place
++    _geoValid = NO; [self setNeedsLayout];
++}
  - (BOOL)tapMode { return _tap; }
-@@ -811,18 +822,23 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
+ - (void)setTapMode:(BOOL)on {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again
+     BOOL want = on && dm_opmode() == 0;
++    if (want) [self setEditing:NO];
+     [self reset];
+     _tap = want;
+     [NSUserDefaults.standardUserDefaults setObject:@(want ? 2 : 1) forKey:k_layout_key];
+@@ -811,18 +883,23 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
          return CGPointMake(g->stick.x + g->dpadR + 6 * g->u, g->stick.y);
      return g->stick;
  }
@@ -303,7 +404,7 @@ index 3e3f7f9..bce88e0 100644
  static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
  static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
  static int dropIndex(int b) { return b == B_ZL ? DM_PAD_ZL : b == B_L ? DM_PAD_L : b == B_ZR ? DM_PAD_ZR : DM_PAD_R; }
-@@ -850,7 +866,9 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
+@@ -850,7 +927,9 @@ static CGFloat rectDist(CGPoint p, CGRect r) {
      const DmPadGeo *g = self.geo;
      CGFloat u = g->u, mr = g->swapR, hr = self.menuHitRadius;
      if (self.leftStickOn && dist(p, self.stickHome) <= [self stickR:0] + hr) return NO;
@@ -314,7 +415,7 @@ index 3e3f7f9..bce88e0 100644
      if (!g->faceSplit && dist(p, self.faceCenter) <= self.faceGap + mr) return NO;
      for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= self.faceR + hr) return NO;
      for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) {
-@@ -920,6 +938,12 @@ static int lockedKey(int c) {   // DmPadGeometry.h's control → the key it pres
+@@ -920,6 +999,12 @@ static int lockedKey(int c) {   // DmPadGeometry.h's control → the key it pres
      return m;
  }
  - (uint64_t)dpadAt:(CGPoint)p {   // 8 directions: 45° each, diagonals press two keys; a small centre circle counts as none
@@ -327,7 +428,7 @@ index 3e3f7f9..bce88e0 100644
      CGPoint c = self.dpadCenter; CGFloat dx = p.x - c.x, dy = p.y - c.y;
      if (hypot(dx, dy) < self.dpadR * 0.25) return 0;
      double a = atan2(-dy, dx) * 180 / M_PI; uint64_t m = 0;
-@@ -962,7 +986,7 @@ static int lockedKey(int c) {   // DmPadGeometry.h's control → the key it pres
+@@ -962,7 +1047,7 @@ static int lockedKey(int c) {   // DmPadGeometry.h's control → the key it pres
      g_touch_btn = face | dpad | btn; g_touch_lx = ax[0]; g_touch_ly = ax[1]; g_touch_rx = ax[2]; g_touch_ry = ax[3];
      pthread_mutex_unlock(&g_mu);
      publish();
@@ -336,7 +437,7 @@ index 3e3f7f9..bce88e0 100644
      if (changed || stick || _stickShown) [self refresh];   // also refresh on the stick release so the knob returns to the centre
      _stickShown = stick;
  }
-@@ -1000,7 +1024,8 @@ int front_web_touch(void);
+@@ -1000,7 +1085,8 @@ int front_web_touch(void);
      if (_tap) return NO;
      if (dm_pad_locked_at(self.geo, self.stickClicksOn, _layout.separated, p, NULL) >= 0) return YES;
      if ([self faceDistanceAt:p] <= 1) return YES;
@@ -346,7 +447,24 @@ index 3e3f7f9..bce88e0 100644
      if (self.leftStickOn && !_stick[0] && dist(p, self.stickHome) / MAX([self stickR:0] * DM_PAD_STICK_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
      return self.rightStickOn && !_stick[1] && [self inRightArea:p];
  }
-@@ -1038,9 +1063,10 @@ static BOOL isDirectScreenTouch(UITouch *t) {
+@@ -1010,7 +1096,7 @@ int front_web_touch(void);
+         if (_menu.alpha == 0) _menuRevealedAt = e.timestamp;
+         [self showMenu];
+     }
+-    return v == self && front_web_touch() && ![self controlAt:p] ? nil : v;
++    return v == self && !_editing && front_web_touch() && ![self controlAt:p] ? nil : v;
+ }
+ static BOOL isDirectScreenTouch(UITouch *t) {
+     if (![t respondsToSelector:@selector(type)]) return YES;
+@@ -1019,6 +1105,7 @@ static BOOL isDirectScreenTouch(UITouch *t) {
+ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+     BOOL game = NO;
+     if (_menuMode == DmMenuModeFade) [self showMenu];
++    if (_editing) { [self editBegan:ts]; return; }
+     if (_kbHidden && !_padConnected) {
+         for (UITouch *t in ts) {
+             if (isDirectScreenTouch(t)) {
+@@ -1038,9 +1125,10 @@ static BOOL isDirectScreenTouch(UITouch *t) {
          // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
          CGFloat best = 1; int kind = C_NONE, idx = 0;
          CGFloat f = [self faceDistanceAt:p]; if (f <= best) { best = f; kind = C_FACE; }
@@ -359,7 +477,13 @@ index 3e3f7f9..bce88e0 100644
          if (kind == C_FACE) { [_owner setObject:@(C_FACE) forKey:t]; [_faceOf setObject:@([self faceAt:p]) forKey:t]; }
          else if (kind == C_DPAD) [_owner setObject:@(C_DPAD) forKey:t];
          else if (kind == C_STICK) { [_owner setObject:@(C_STICK | (uint64_t)idx << 8) forKey:t]; _stick[idx] = t; _stickNow[idx] = p; }
-@@ -1055,7 +1081,7 @@ static BOOL isDirectScreenTouch(UITouch *t) {
+@@ -1050,12 +1138,13 @@ static BOOL isDirectScreenTouch(UITouch *t) {
+     [self recompute];
+ }
+ - (void)touchesMoved:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
++    if (_editing) { [self editMoved:ts]; return; }
+     BOOL game = NO;
+     for (UITouch *t in ts) {
          uint64_t v = [_owner objectForKey:t].unsignedLongLongValue; int c = (int)(v & 0xff); CGPoint p = [t locationInView:self];
          if (c == C_FACE) [_faceOf setObject:@([self faceAt:p]) forKey:t];
          else if (c == C_STICK) { _stickNow[v >> 8] = p;
@@ -368,7 +492,15 @@ index 3e3f7f9..bce88e0 100644
                  if (d > R) _rCentre = CGPointMake(p.x - (p.x - _rCentre.x) * R / d, p.y - (p.y - _rCentre.y) * R / d); } }
          else if (c == C_GAME) game = YES;
          else if (c == C_OUTSIDE && dm_game_touch_enters(_layout, p)) game |= [self gameBegin:t];   // from beside the picture onto it: a press at the edge, as a finger sliding from a console's bezel onto its screen
-@@ -1132,7 +1158,8 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+@@ -1064,6 +1153,7 @@ static BOOL isDirectScreenTouch(UITouch *t) {
+     [self recompute];
+ }
+ - (void)endTouches:(NSSet<UITouch *> *)ts tapped:(BOOL)ended {
++    if (_editing) { if (_editTouch && [ts containsObject:_editTouch]) _editTouch = nil; return; }
+     BOOL game = NO;
+     if (ended) for (UITouch *t in ts) if (([_owner objectForKey:t].unsignedLongLongValue & 0xff) == C_GAME) { [self pushGame]; break; }   // where the finger left the glass can be past its last move: the game reads the lift there
+     for (UITouch *t in ts) {
+@@ -1132,7 +1222,8 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
      }
      static const struct { int b; CGFloat angle; } arms[] = {{B_UP, 0}, {B_RIGHT, M_PI_2}, {B_DOWN, M_PI}, {B_LEFT, -M_PI_2}};   // the same arm in 90° steps
      CGFloat dScale = self.dpadR / DM_PAD_DPAD_R;   // matches u beside the left stick; scales arms proportionally when expanded to DM_PAD_STICK_R
@@ -378,7 +510,7 @@ index 3e3f7f9..bce88e0 100644
      CGFloat mr = self.geo->swapR; CGPoint mc = self.menuCenter;
      if (_menuDragging) {
          CGRect area = self.menuTravelArea;
-@@ -1148,6 +1175,12 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+@@ -1148,7 +1239,17 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
      setPath(_knob, circlePath(CGPointMake(k, k), k));
      CAShapeLayer *in = (CAShapeLayer *)_knob.sublayers.firstObject; CGPathRef ip = circlePath(CGPointMake(k, k), k * 0.62);
      in.frame = _knob.bounds; in.path = ip; CGPathRelease(ip);
@@ -389,9 +521,14 @@ index 3e3f7f9..bce88e0 100644
 +    CAShapeLayer *rin = (CAShapeLayer *)_rKnob.sublayers.firstObject; CGPathRef rp = circlePath(CGPointMake(rk, rk), rk * 0.62);
 +    rin.frame = _rKnob.bounds; rin.path = rp; CGPathRelease(rp);
      [CATransaction commit];
++    if (_editing) {   // the middle of the picture: no control's built-in place
++        CGSize s = [_editBar systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
++        _editBar.frame = CGRectMake(CGRectGetMidX(_layout.game) - s.width / 2, CGRectGetMidY(_layout.game) - s.height / 2, s.width, s.height);
++    }
      [self placeHint];
      if (!_padHint.hidden) [self placePadHint];
-@@ -1164,7 +1197,7 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+     else if (_padConnected && !_menuIsOpen && !UIAccessibilityIsVoiceOverRunning() && !_padHintShown && _padHintWords.length && !CGRectIsEmpty(self.bounds)) [self showMenu];
+@@ -1164,7 +1265,7 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
  static BOOL g_hintShown;   // once per launch
  - (void)placeHint {
      if (g_hintShown && _hint.hidden) return;
@@ -400,7 +537,7 @@ index 3e3f7f9..bce88e0 100644
      CGFloat u = self.u, fs = fmin(fmax(15 * u, 13), 20);
      UIFont *font = [UIFont systemFontOfSize:fs weight:UIFontWeightSemibold];
      CGSize t = [_hintWords sizeWithAttributes:@{NSFontAttributeName: font}];
-@@ -1200,6 +1233,8 @@ static BOOL g_hintShown;   // once per launch
+@@ -1200,6 +1301,8 @@ static BOOL g_hintShown;   // once per launch
          _key[b].fillColor = (on ? _cOn : _cIdle).CGColor; _label[b].foregroundColor = (on ? _cTextOn : _cText).CGColor; }
      CGPoint h = self.stickHome, o = [self knobOffset:0];
      _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (_stick[0] ? _cOn : _cIdle).CGColor;
@@ -409,11 +546,36 @@ index 3e3f7f9..bce88e0 100644
      [CATransaction commit];
  }
  
+@@ -1212,6 +1315,7 @@ static BOOL g_hintShown;   // once per launch
+     if (_menu.hidden || !_padConnected) [self hidePadHintNow];
+     else if (changed) [self showMenu];
+     if (changed) {
++        if (hidden) [self setEditing:NO];
+         if (hidden && !_tap) [self reset];
+         [self setNeedsLayout];   // recheck the movable gear against visible/hidden controls
+     }
+@@ -1724,6 +1828,8 @@ int dm_pad_opacity(void) { return g_view ? [g_view padOpacity] : 100; }
+ void dm_pad_opacity_set(int pct) { [g_view setPadOpacity:pct]; }
+ bool dm_pad_custom_changed(void) { return g_view && [g_view customChanged]; }
+ void dm_pad_custom_reset(void) { [g_view resetCustomPrefs]; }
++bool dm_pad_edit_offered(void) { return dm_pad_custom_offered() && dlsym(RTLD_DEFAULT, "dm_shell_return_to_library"); }   // the shell keeps the arrangement
++void dm_pad_edit_start(void) { [g_view setEditing:YES]; }
+ void dm_gamepad_pads_read(void) { pads_reread(); }   // front_ios.m: the quit prompt closed, the game reads every controller as it is now (a button held through it counts again)
+ void dm_gamepad_active(void) {   // On become active: motion_apple.h, Switch 2 transport
+     uint64_t gen = atomic_load(&g_gamepad_gen);
 diff --git a/dm/ios/Sources/DmPadGeometry.h b/dm/ios/Sources/DmPadGeometry.h
-index d2efd77..2c1c244 100644
+index d2efd77..a4f78fd 100644
 --- a/dm/ios/Sources/DmPadGeometry.h
 +++ b/dm/ios/Sources/DmPadGeometry.h
-@@ -21,7 +21,8 @@ enum { DM_PAD_STICK_CORNER = 0, DM_PAD_STICK_HIGHER, DM_PAD_STICK_INWARD };   //
+@@ -7,6 +7,7 @@
+ //   An option never moves a control off the screen or onto another one: a size that does not fit falls back step by step to the size that does
+ //   (dm_pad_geo_fits: every drawn shape inside its rectangle, no two drawn shapes overlap), and a moved control that does not fit goes back to its place.
+ #pragma once
++#include <stdio.h>
+ #import "DmLayout.h"
+ #include <math.h>
+ #include <string.h>
+@@ -21,7 +22,8 @@ enum { DM_PAD_STICK_CORNER = 0, DM_PAD_STICK_HIGHER, DM_PAD_STICK_INWARD };   //
  // The controls DM_TOUCH_LAYOUT can move, in the order they are placed, by their names in the value. face is the whole A B X Y diamond,
  // a b x y one key of it (from where the diamond is). The menu button stays where it is.
  enum { DM_PAD_C_FACE = 0, DM_PAD_C_A, DM_PAD_C_B, DM_PAD_C_X, DM_PAD_C_Y, DM_PAD_C_STICK, DM_PAD_C_DPAD, DM_PAD_C_ZL, DM_PAD_C_L, DM_PAD_C_ZR, DM_PAD_C_R,
@@ -423,7 +585,7 @@ index d2efd77..2c1c244 100644
  // The layouts a value holds an arrangement for: 2D, 3D, and the same two when the controls sit below the picture (DmLayout.separated:
  // an iPad held upright, iPhone Duo's inner display upright or half open).
  enum { DM_PAD_SET_2D = 0, DM_PAD_SET_3D, DM_PAD_SET_2D_SPLIT, DM_PAD_SET_3D_SPLIT, DM_PAD_SET_N };
-@@ -42,6 +43,8 @@ typedef struct {
+@@ -42,6 +44,8 @@ typedef struct {
      CGPoint face; CGFloat faceGap, faceR, faceHitR;   // the A B X Y diamond: centre, key distance from it, key radius, hit radius
      CGPoint stick; CGFloat stickR, knobR;             // the left stick: ring centre and radius, knob radius
      CGPoint dpad; CGFloat dpadR, armW, armIn;         // the D-pad (3D only): centre, arm outer edge, arm half-width, arm tip from the centre
@@ -432,7 +594,7 @@ index d2efd77..2c1c244 100644
      CGPoint drop[4]; CGFloat dropR[4];                // ZL, L, ZR, R: teardrop centres and radii
      CGPoint click[2]; CGFloat clickR;                 // L3, R3 (3D only)
      CGRect pill[2];                                   // −, +
-@@ -132,6 +135,12 @@ static inline DmPadGeo dm_pad_geo_at(CGRect bounds, UIEdgeInsets insets, DmLayou
+@@ -132,6 +136,12 @@ static inline DmPadGeo dm_pad_geo_at(CGRect bounds, UIEdgeInsets insets, DmLayou
  
  // The face key positions: A right, B bottom, X top, Y left (i = 0..3 in that order).
  static inline CGPoint dm_pad_face_key(const DmPadGeo *g, int i) { return g->faceKey[i]; }
@@ -445,7 +607,7 @@ index d2efd77..2c1c244 100644
  static inline CGPoint dm_pad_drop_tip(const DmPadGeo *g, int i) {
      CGFloat a = i >= DM_PAD_ZR ? -M_PI_4 : -3 * M_PI_4, d = g->dropR[i] * DM_PAD_DROP_TIP;   // tip toward the near top corner
      return CGPointMake(g->drop[i].x + d * cos(a), g->drop[i].y + d * sin(a));
-@@ -139,14 +148,16 @@ static inline CGPoint dm_pad_drop_tip(const DmPadGeo *g, int i) {
+@@ -139,14 +149,16 @@ static inline CGPoint dm_pad_drop_tip(const DmPadGeo *g, int i) {
  
  // The drawn shapes as circles and rectangles, for the fit test and for tests: each with the rectangle it must stay inside.
  typedef struct { CGPoint c; CGFloat r; CGRect rect; BOOL isRect; CGRect within; int id; } DmPadShape;
@@ -465,7 +627,7 @@ index d2efd77..2c1c244 100644
      for (int i = 0; i < 4; i++) {
          out[n++] = (DmPadShape){g->drop[i], g->dropR[i], CGRectNull, NO, safe, DM_PAD_SHAPE_DROP + i};
          out[n++] = (DmPadShape){dm_pad_drop_tip(g, i), 0, CGRectNull, NO, safe, DM_PAD_SHAPE_TIP + i};
-@@ -178,7 +189,7 @@ static inline BOOL dm_pad_same_control(const DmPadShape *a, const DmPadShape *b)
+@@ -178,7 +190,7 @@ static inline BOOL dm_pad_same_control(const DmPadShape *a, const DmPadShape *b)
  }
  // Every drawn shape inside its rectangle and no two overlapping.
  static inline BOOL dm_pad_geo_fits(const DmPadGeo *g, BOOL full) {
@@ -474,7 +636,7 @@ index d2efd77..2c1c244 100644
      for (int i = 0; i < n; i++) {
          if (!dm_pad_shape_inside(&s[i])) return NO;
          for (int j = i + 1; j < n; j++) if (!dm_pad_same_control(&s[i], &s[j]) && dm_pad_shapes_overlap(&s[i], &s[j])) return NO;
-@@ -224,7 +235,8 @@ static inline DmPadGeo dm_pad_geo_placed(CGRect bounds, UIEdgeInsets insets, DmL
+@@ -224,7 +236,8 @@ static inline DmPadGeo dm_pad_geo_placed(CGRect bounds, UIEdgeInsets insets, DmL
  // An unknown layout or control is skipped (a newer shell). Anything else that is not this form, or a value longer than DM_PAD_LAYOUT_MAX,
  // is ignored whole, so every control keeps its built-in place. A value with no field for a control or a layout leaves it where it is.
  // dm_pad_arrange then moves a control only to where it stays inside the area its built-in place uses and clear of every other control.
@@ -484,7 +646,7 @@ index d2efd77..2c1c244 100644
  static const char *_Nonnull const dm_pad_set_names[DM_PAD_SET_N] = {"2d", "3d", "2s", "3s"};
  enum { DM_PAD_LAYOUT_MAX = 1024, DM_PAD_STEP_MAX = 64 };
  static const CGFloat DM_PAD_MOVE_GAP = 10;   // a moved control keeps this far from every other drawn control: 10 u, and at least 10 points
-@@ -283,13 +295,15 @@ static inline BOOL dm_pad_is_shape_of(int id, int c) {
+@@ -283,13 +296,15 @@ static inline BOOL dm_pad_is_shape_of(int id, int c) {
      case DM_PAD_C_FACE: return id >= DM_PAD_SHAPE_FACE && id < DM_PAD_SHAPE_FACE + 4;
      case DM_PAD_C_A: case DM_PAD_C_B: case DM_PAD_C_X: case DM_PAD_C_Y: return id == DM_PAD_SHAPE_FACE + (c - DM_PAD_C_A);
      case DM_PAD_C_STICK: return id == DM_PAD_SHAPE_STICK;
@@ -502,7 +664,7 @@ index d2efd77..2c1c244 100644
  static inline void dm_pad_shift(CGPoint *p, CGFloat dx, CGFloat dy) { p->x += dx; p->y += dy; }
  static inline void dm_pad_move(DmPadGeo *g, int c, CGFloat dx, CGFloat dy) {
      switch (c) {
-@@ -297,6 +311,8 @@ static inline void dm_pad_move(DmPadGeo *g, int c, CGFloat dx, CGFloat dy) {
+@@ -297,6 +312,8 @@ static inline void dm_pad_move(DmPadGeo *g, int c, CGFloat dx, CGFloat dy) {
      case DM_PAD_C_A: case DM_PAD_C_B: case DM_PAD_C_X: case DM_PAD_C_Y: dm_pad_shift(&g->faceKey[c - DM_PAD_C_A], dx, dy); break;
      case DM_PAD_C_STICK: dm_pad_shift(&g->stick, dx, dy); break;
      case DM_PAD_C_DPAD: dm_pad_shift(&g->dpad, dx, dy); break;
@@ -511,7 +673,7 @@ index d2efd77..2c1c244 100644
      case DM_PAD_C_L3: case DM_PAD_C_R3: dm_pad_shift(&g->click[c - DM_PAD_C_L3], dx, dy); break;
      case DM_PAD_C_MINUS: case DM_PAD_C_PLUS: dm_pad_shift(&g->pill[c - DM_PAD_C_MINUS].origin, dx, dy); break;
      default: dm_pad_shift(&g->drop[c - DM_PAD_C_ZL], dx, dy); break;
-@@ -312,7 +328,7 @@ static inline BOOL dm_pad_shapes_near(const DmPadShape *a, const DmPadShape *b,
+@@ -312,7 +329,7 @@ static inline BOOL dm_pad_shapes_near(const DmPadShape *a, const DmPadShape *b,
  // Control c where g has it: every shape of it inside its rectangle (the one its built-in place uses), none closer than the gap to a shape of
  // another control, and none inside the menu button's hit circle.
  static inline BOOL dm_pad_control_fits(const DmPadGeo *g, BOOL full, int c) {
@@ -520,7 +682,7 @@ index d2efd77..2c1c244 100644
      CGFloat gap = fmax(DM_PAD_MOVE_GAP * g->u, DM_PAD_MOVE_GAP);
      for (int i = 0; i < n; i++) {
          if (!dm_pad_is_shape_of(s[i].id, c)) continue;
-@@ -332,7 +348,7 @@ static inline CGFloat dm_pad_clamp_1d(CGFloat lo, CGFloat hi, CGFloat rlo, CGFlo
+@@ -332,7 +349,7 @@ static inline CGFloat dm_pad_clamp_1d(CGFloat lo, CGFloat hi, CGFloat rlo, CGFlo
  }
  // How far control c has to move to be inside its rectangle: a control dragged past the edge stops at the edge.
  static inline CGPoint dm_pad_clamp(const DmPadGeo *g, BOOL full, int c) {
@@ -529,7 +691,7 @@ index d2efd77..2c1c244 100644
      CGFloat x0 = CGFLOAT_MAX, y0 = CGFLOAT_MAX, x1 = -CGFLOAT_MAX, y1 = -CGFLOAT_MAX; CGRect within = CGRectNull;
      for (int i = 0; i < n; i++) if (dm_pad_is_shape_of(s[i].id, c)) {
          CGRect b = dm_pad_shape_box(&s[i]); within = s[i].within;
-@@ -342,15 +358,16 @@ static inline CGPoint dm_pad_clamp(const DmPadGeo *g, BOOL full, int c) {
+@@ -342,15 +359,16 @@ static inline CGPoint dm_pad_clamp(const DmPadGeo *g, BOOL full, int c) {
      return CGPointMake(dm_pad_clamp_1d(x0, x1, CGRectGetMinX(within), CGRectGetMaxX(within)), dm_pad_clamp_1d(y0, y1, CGRectGetMinY(within), CGRectGetMaxY(within)));
  }
  // The arrangement of the current layout, on top of the size and the stick's place. Two rounds: the diamond and the other controls, then the
@@ -549,7 +711,7 @@ index d2efd77..2c1c244 100644
      for (int round = 0; round < 2; round++) {
          unsigned todo = want & (round ? keys : ~keys);
          for (BOOL progress = YES; todo && progress; ) {
-@@ -362,18 +379,50 @@ static inline void dm_pad_arrange(DmPadGeo *g, BOOL full, BOOL separated, const
+@@ -362,27 +380,122 @@ static inline void dm_pad_arrange(DmPadGeo *g, BOOL full, BOOL separated, const
                  dm_pad_move(&t, c, d.x, d.y);
                  if (!dm_pad_control_fits(&t, full, c)) continue;
                  *g = t; g->moved |= 1u << c; todo &= ~(1u << c); progress = YES;
@@ -601,7 +763,71 @@ index d2efd77..2c1c244 100644
      return g;
  }
  
-@@ -382,7 +431,7 @@ static inline DmPadGeo dm_pad_geo(CGRect bounds, UIEdgeInsets insets, DmLayout l
++// ---- Moving the controls while a game runs (DmGamepad.m's edit mode) ----
++// The centre and radius of a control that moves on its own; NO for the two groups (face, dpad) and a right stick that is not drawn.
++static inline BOOL dm_pad_control_at(const DmPadGeo *g, int c, CGPoint *at, CGFloat *r) {
++    if (c >= DM_PAD_C_A && c <= DM_PAD_C_Y) { *at = g->faceKey[c - DM_PAD_C_A]; *r = g->faceR; }
++    else if (c == DM_PAD_C_STICK) { *at = g->stick; *r = g->stickR; }
++    else if (c >= DM_PAD_C_ZL && c <= DM_PAD_C_R) { *at = g->drop[c - DM_PAD_C_ZL]; *r = g->dropR[c - DM_PAD_C_ZL]; }
++    else if (c == DM_PAD_C_L3 || c == DM_PAD_C_R3) { *at = g->click[c - DM_PAD_C_L3]; *r = g->clickR; }
++    else if (c == DM_PAD_C_MINUS || c == DM_PAD_C_PLUS) { CGRect p = g->pill[c - DM_PAD_C_MINUS]; *at = CGPointMake(CGRectGetMidX(p), CGRectGetMidY(p)); *r = p.size.width / 2; }
++    else if (c >= DM_PAD_C_UP && c <= DM_PAD_C_RIGHT) { *at = dm_pad_arm(g, c - DM_PAD_C_UP); *r = dm_pad_arm_r(g); }
++    else if (c == DM_PAD_C_RSTICK && g->rstickR > 0) { *at = g->rstick; *r = g->rstickR; }
++    else return NO;
++    return YES;
++}
++// The control a finger picks up: the nearest in units of its own radius (at least 22 points), -1 for none.
++static inline int dm_pad_pick(const DmPadGeo *g, CGPoint p) {
++    int pick = -1; CGFloat best = 1;
++    for (int c = 0; c < DM_PAD_C_N; c++) {
++        CGPoint at; CGFloat r;
++        if (!dm_pad_control_at(g, c, &at, &r)) continue;
++        CGFloat d = hypot(p.x - at.x, p.y - at.y) / MAX(r * 1.2, 22);
++        if (d <= best) { best = d; pick = c; }
++    }
++    return pick;
++}
++static inline int dm_pad_step_clamp(CGFloat v) { return (int)lrint(MAX(-DM_PAD_STEP_MAX, MIN(DM_PAD_STEP_MAX, v))); }
++// The steps a control really stands from its built-in place. The stored ones can lie past the screen's edge or have been refused, and a drag
++// that started from those would not follow the finger.
++static inline void dm_pad_edit_begin(CGRect bounds, UIEdgeInsets insets, DmLayout layout, DmPadOptions o, const DmPadLayout *l, int c, int *dx, int *dy) {
++    int set = layout.separated ? DM_PAD_SET_3D_SPLIT : DM_PAD_SET_3D;
++    DmPadLayout home = *l; home.dx[set][c] = home.dy[set][c] = 0;
++    *dx = l->dx[set][c]; *dy = l->dy[set][c];
++    o.layout = l; DmPadGeo now = dm_pad_geo(bounds, insets, layout, YES, o);
++    o.layout = &home; DmPadGeo was = dm_pad_geo(bounds, insets, layout, YES, o);
++    CGPoint a, b; CGFloat r;
++    if (!dm_pad_control_at(&now, c, &a, &r) || !dm_pad_control_at(&was, c, &b, &r)) return;
++    *dx = dm_pad_step_clamp((a.x - b.x) / (now.faceR / 2)); *dy = dm_pad_step_clamp((a.y - b.y) / (now.faceR / 2));
++}
++// Puts a control dx, dy steps from its built-in place. NO, and nothing changes, where it does not fit or would push another control away.
++static inline BOOL dm_pad_edit_move(CGRect bounds, UIEdgeInsets insets, DmLayout layout, DmPadOptions o, DmPadLayout *l, int c, int dx, int dy) {
++    int set = layout.separated ? DM_PAD_SET_3D_SPLIT : DM_PAD_SET_3D;
++    DmPadLayout next = *l; next.dx[set][c] = (signed char)dm_pad_step_clamp(dx); next.dy[set][c] = (signed char)dm_pad_step_clamp(dy);
++    o.layout = l; DmPadGeo was = dm_pad_geo(bounds, insets, layout, YES, o);
++    o.layout = &next; DmPadGeo now = dm_pad_geo(bounds, insets, layout, YES, o);
++    if ((now.dropped & ~was.dropped) || (now.dropped & (1u << c)) || (was.rstickR > 0 && now.rstickR <= 0)) return NO;
++    *l = next;
++    return YES;
++}
++// The DM_TOUCH_LAYOUT value of a layout, empty when nothing is moved (the shell's TouchLayout.encoded).
++// Every control moved in every layout still fits (pad_geometry_check.m).
++static inline void dm_pad_layout_encode(const DmPadLayout *l, char out[_Nonnull DM_PAD_LAYOUT_MAX + 1]) {
++    out[0] = 0;
++    if (!dm_pad_layout_count(l)) return;
++    size_t n = (size_t)snprintf(out, DM_PAD_LAYOUT_MAX + 1, "1");
++    for (int s = 0; s < DM_PAD_SET_N; s++) {
++        BOOL any = NO;
++        for (int c = 0; c < DM_PAD_C_N; c++) if (l->dx[s][c] || l->dy[s][c]) {
++            if (!any) n += (size_t)snprintf(out + n, DM_PAD_LAYOUT_MAX + 1 - n, ";%s", dm_pad_set_names[s]);
++            any = YES;
++            n += (size_t)snprintf(out + n, DM_PAD_LAYOUT_MAX + 1 - n, "/%s:%d,%d", dm_pad_control_names[c], l->dx[s][c], l->dy[s][c]);
++        }
++    }
++}
++
+ // ---- Which control a touch-down takes ----
+ // The menu button (a view of its own, DmMenuButton) where it is nearer than a locked key (dm_pad_menu_takes). Then locked keys (the
  // shoulders, − and +, L3 / R3: in the overlay layout the first in this order that is near enough, in the split one or with a moved control
  // the nearest), then whichever of the diamond, the D-pad and the left stick is nearest in units of its grab radius. NONE: no control (in 3D
  // the right third then holds the right stick, else the touch goes to the game).
@@ -610,7 +836,7 @@ index d2efd77..2c1c244 100644
  typedef struct { int kind, key; } DmPadHit;   // key: the DM_PAD_C_* of a locked key
  static const int dm_pad_locked[8] = {DM_PAD_C_ZL, DM_PAD_C_L, DM_PAD_C_ZR, DM_PAD_C_R, DM_PAD_C_MINUS, DM_PAD_C_PLUS, DM_PAD_C_L3, DM_PAD_C_R3};
  static const CGFloat DM_PAD_STICK_GRAB = 1.4, DM_PAD_DPAD_GRAB = 1.3;   // grab radius: times the ring radius, times the D-pad's outer edge
-@@ -418,6 +467,15 @@ static inline BOOL dm_pad_menu_takes(const DmPadGeo *g, BOOL full, BOOL sep, CGP
+@@ -418,6 +531,15 @@ static inline BOOL dm_pad_menu_takes(const DmPadGeo *g, BOOL full, BOOL sep, CGP
      if (d > 1) return NO;
      return dm_pad_locked_at(g, full, sep, p, &kd) < 0 || d < kd;
  }
@@ -626,7 +852,7 @@ index d2efd77..2c1c244 100644
  // A touch-down the menu button did not take. tap: the Tap layout (no control but the menu). stickFree: no touch holds the left stick yet.
  static inline DmPadHit dm_pad_hit(const DmPadGeo *g, BOOL full, BOOL sep, BOOL tap, BOOL stickFree, CGPoint p) {
      if (tap) return (DmPadHit){DM_PAD_HIT_NONE, -1};
-@@ -427,7 +485,8 @@ static inline DmPadHit dm_pad_hit(const DmPadGeo *g, BOOL full, BOOL sep, BOOL t
+@@ -427,7 +549,8 @@ static inline DmPadHit dm_pad_hit(const DmPadGeo *g, BOOL full, BOOL sep, BOOL t
      if (g->faceSplit) for (int i = 0; i < 4; i++) f = fmin(f, dm_pad_dist(p, g->faceKey[i]) / MAX(g->faceR * 1.6, g->faceHitR));
      else f = dm_pad_dist(p, g->face) / (g->faceGap + MAX(g->faceR * 1.6, g->faceHitR));
      if (f <= best) { best = f; kind = DM_PAD_HIT_FACE; }
@@ -636,7 +862,7 @@ index d2efd77..2c1c244 100644
      if (stickFree) { CGFloat s = dm_pad_dist(p, g->stick) / MAX(g->stickR * DM_PAD_STICK_GRAB, sep ? 22 : 0); if (s < best) { best = s; kind = DM_PAD_HIT_STICK; } }
      return (DmPadHit){kind, -1};
  }
-@@ -447,7 +506,7 @@ static inline CGRect dm_pad_hint_rect(const DmPadGeo *g, CGFloat areaMinX, CGSiz
+@@ -447,7 +570,7 @@ static inline CGRect dm_pad_hint_rect(const DmPadGeo *g, CGFloat areaMinX, CGSiz
      CGFloat x = (left + right) / 2 - text.width / 2, y = (top + bottom) / 2 - text.height / 2;
      x = fmax(left, fmin(x, right - text.width));
      CGRect r = CGRectMake(x, y, text.width, text.height);
@@ -645,6 +871,30 @@ index d2efd77..2c1c244 100644
      DmPadShape me = {CGPointZero, 0, CGRectInset(r, -gap, -gap), YES, s, -1};
      if (!CGRectContainsRect(s, r)) return CGRectNull;
      for (int i = 0; i < n; i++) if (dm_pad_shapes_overlap(&me, &sh[i])) return CGRectNull;
+diff --git a/dm/ios/Sources/GameMenu.swift b/dm/ios/Sources/GameMenu.swift
+index 11d97a8..37bd5ad 100644
+--- a/dm/ios/Sources/GameMenu.swift
++++ b/dm/ios/Sources/GameMenu.swift
+@@ -78,6 +78,7 @@ private let shellMenuAllowlist: Set<String> = [
+     "DM_AUDIO_MIX",
+     "DM_AUDIO_MUTE",
+     "DM_METAL_HUD",
++    "DM_SPEED",
+ ]
+ 
+ private struct ShellMenuPayload: Decodable {
+@@ -232,6 +233,11 @@ private func touchControlsMenu() -> UIMenu {
+         UIMenu(options: .displayInline, children: [size, opacity]),
+         UIMenu(options: .displayInline, children: [swap] + toggles)
+     ]
++    if dm_pad_edit_offered() {   // shortcut: English only, move the words into DM_TOUCH_MENU_TEXT when the shell translates them
++        groups.insert(UIMenu(options: .displayInline, children: [
++            UIAction(title: "Move buttons", image: UIImage(systemName: "hand.draw")) { _ in dm_pad_edit_start() }
++        ]), at: 0)
++    }
+     if dm_pad_custom_changed() {
+         groups.append(UIMenu(options: .displayInline, children: [
+             UIAction(title: TouchMenuText.reset.text, attributes: .destructive) { _ in dm_pad_custom_reset() }
 diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
 index d255365..df1890b 100644
 --- a/dm/ios/Sources/front_ios.m
@@ -691,7 +941,7 @@ index ede259a..d6be791 100644
      size_t lo = 0, hi = sizeof allowed / sizeof *allowed;
      while (lo < hi) {
 diff --git a/dm/ios/tests/pad_geometry/pad_geometry_check.m b/dm/ios/tests/pad_geometry/pad_geometry_check.m
-index 617cb25..1e8a7cf 100644
+index 617cb25..d2054bb 100644
 --- a/dm/ios/tests/pad_geometry/pad_geometry_check.m
 +++ b/dm/ios/tests/pad_geometry/pad_geometry_check.m
 @@ -18,7 +18,7 @@ static DmPadGeo geo(const Screen *s, BOOL full, DmPadOptions o) {
@@ -703,7 +953,7 @@ index 617cb25..1e8a7cf 100644
      for (int i = 0; i < n; i++) {
          if (!dm_pad_shape_inside(&sh[i])) FAIL("%s %s %s: shape %d leaves its rectangle", s->name, full ? "3D" : "2D", size, sh[i].id);
          for (int j = i + 1; j < n; j++)
-@@ -84,11 +84,32 @@ static void check_layout_values(void) {
+@@ -84,11 +84,72 @@ static void check_layout_values(void) {
      }
  }
  
@@ -726,6 +976,46 @@ index 617cb25..1e8a7cf 100644
 +    }
 +}
 +
++// Moving the controls over a running game: a finger at a control picks it, a drag moves only it, edges and other controls stop it, and the
++// saved value reads back the same.
++static void check_edit(const Screen *s) {
++    DmLayout ly = dm_layout(s->bounds, s->insets, s->partiallyOpen, s->division, DM_PICTURE_16_9);
++    DmPadOptions o = {1, 0};
++    DmPadLayout l; memset(&l, 0, sizeof l); o.layout = &l;
++    DmPadGeo base = dm_pad_geo(s->bounds, s->insets, ly, YES, o);
++    int set = ly.separated ? DM_PAD_SET_3D_SPLIT : DM_PAD_SET_3D, moved = 0, dx, dy;
++    for (int c = 0; c < DM_PAD_C_N; c++) {
++        CGPoint at; CGFloat r;
++        if (!dm_pad_control_at(&base, c, &at, &r)) { if (c != DM_PAD_C_FACE && c != DM_PAD_C_DPAD && c != DM_PAD_C_RSTICK) FAIL("%s: %s has no place", s->name, dm_pad_control_names[c]); continue; }
++        if (dm_pad_pick(&base, at) != c) FAIL("%s: a finger on %s picks %d", s->name, dm_pad_control_names[c], dm_pad_pick(&base, at));
++        for (int d = 0; d < 4; d++) {   // drag far to each side, one step at a time, as a finger does
++            memset(&l, 0, sizeof l);
++            for (int n = 1; n <= DM_PAD_STEP_MAX; n++) {
++                DmPadLayout before = l; int x = d == 0 ? n : d == 1 ? -n : 0, y = d == 2 ? n : d == 3 ? -n : 0;
++                if (!dm_pad_edit_move(s->bounds, s->insets, ly, o, &l, c, x, y)) { if (memcmp(&before, &l, sizeof l)) FAIL("%s %s: a refused move changed the layout", s->name, dm_pad_control_names[c]); continue; }
++                DmPadGeo g = dm_pad_geo(s->bounds, s->insets, ly, YES, o);
++                if (g.dropped || g.moved != 1u << c) FAIL("%s %s %d,%d: moved %#x dropped %#x", s->name, dm_pad_control_names[c], x, y, g.moved, g.dropped);
++                moved++;
++            }
++            dm_pad_edit_begin(s->bounds, s->insets, ly, o, &l, c, &dx, &dy);
++            if (!dx && !dy) continue;
++            DmPadGeo far = dm_pad_geo(s->bounds, s->insets, ly, YES, o);
++            DmPadLayout back = l; CGPoint a, b;   // from the edge, a few steps back must move it at once
++            if (!dm_pad_edit_move(s->bounds, s->insets, ly, o, &back, c, dx - 2 * (dx > 0) + 2 * (dx < 0), dy - 2 * (dy > 0) + 2 * (dy < 0))) continue;   // another control is there
++            o.layout = &back; DmPadGeo g = dm_pad_geo(s->bounds, s->insets, ly, YES, o); o.layout = &l;
++            if (dm_pad_control_at(&far, c, &a, &r) && dm_pad_control_at(&g, c, &b, &r) && NEAR(a.x, b.x) && NEAR(a.y, b.y)) FAIL("%s %s: stuck at the edge", s->name, dm_pad_control_names[c]);
++        }
++    }
++    if (moved < 100) FAIL("%s: only %d moves were taken", s->name, moved);
++    memset(&l, 0, sizeof l); char v[DM_PAD_LAYOUT_MAX + 1]; DmPadLayout r;
++    dm_pad_layout_encode(&l, v); if (*v) FAIL("nothing moved is saved as '%s'", v);
++    l.dx[set][DM_PAD_C_A] = -3; l.dy[set][DM_PAD_C_RSTICK] = 64; l.dy[DM_PAD_SET_2D][DM_PAD_C_ZL] = -64;
++    dm_pad_layout_encode(&l, v);
++    if (!dm_pad_layout_parse(v, &r) || memcmp(&l, &r, sizeof l)) FAIL("'%s' does not read back", v);
++    memset(&l, -64, sizeof l); dm_pad_layout_encode(&l, v);   // the longest value there is
++    if (!dm_pad_layout_parse(v, &r) || memcmp(&l, &r, sizeof l)) FAIL("every control moved does not read back (%zu characters)", strlen(v));
++}
++
  static BOOL geo_equal(const DmPadGeo *a, const DmPadGeo *b) {
      #define SAME_PT(p, q) (CGPointEqualToPoint((p), (q)))
      if (a->u != b->u || !SAME_PT(a->face, b->face) || !SAME_PT(a->stick, b->stick) || !SAME_PT(a->dpad, b->dpad) || !SAME_PT(a->swap, b->swap)) return NO;
@@ -736,7 +1026,7 @@ index 617cb25..1e8a7cf 100644
      return a->faceSplit == b->faceSplit && a->moved == b->moved && a->dropped == b->dropped && a->faceR == b->faceR && a->stickR == b->stickR;
      #undef SAME_PT
  }
-@@ -104,7 +125,8 @@ static void shape_owner(int id, int *kind, int *key) {
+@@ -104,7 +165,8 @@ static void shape_owner(int id, int *kind, int *key) {
      else if (id < DM_PAD_SHAPE_CLICK) *kind = -1;   // a teardrop's tip: a point, no touch target of its own
      else if (id < DM_PAD_SHAPE_PILL) { *kind = DM_PAD_HIT_KEY; *key = DM_PAD_C_L3 + (id - DM_PAD_SHAPE_CLICK); }
      else if (id < DM_PAD_SHAPE_SWAP) { *kind = DM_PAD_HIT_KEY; *key = DM_PAD_C_MINUS + (id - DM_PAD_SHAPE_PILL); }
@@ -746,7 +1036,7 @@ index 617cb25..1e8a7cf 100644
  }
  
  // Every rule of a geometry the gamepad may draw: every shape inside its rectangle and on the screen, no two overlapping, a moved control
-@@ -112,7 +134,7 @@ static void shape_owner(int id, int *kind, int *key) {
+@@ -112,7 +174,7 @@ static void shape_owner(int id, int *kind, int *key) {
  // menu button's decision and the hit-test read the same geometry).
  static void check_geo(const Screen *s, BOOL full, const DmPadGeo *g, const char *what) {
      DmLayout l = dm_layout(s->bounds, s->insets, s->partiallyOpen, s->division, DM_PICTURE_16_9);
@@ -755,7 +1045,7 @@ index 617cb25..1e8a7cf 100644
      for (int i = 0; i < n; i++) {
          if (!dm_pad_shape_inside(&sh[i])) FAIL("%s %s %s: shape %d leaves its rectangle", s->name, full ? "3D" : "2D", what, sh[i].id);
          CGRect b = dm_pad_shape_box(&sh[i]);
-@@ -340,7 +362,7 @@ int main(void) {
+@@ -340,7 +402,7 @@ int main(void) {
                  if (CGRectIsNull(r)) { if (i <= 6 || i == 12) FAIL("%s %s: no room for the hint (%s)", screens[i].name, k_sizes[z], w ? "long" : "short"); continue; }
                  if (CGRectGetMinX(r) < areaMinX - 0.5 && CGRectGetMaxX(r) < CGRectGetMaxX(g.safe) - 0.5) FAIL("%s %s: the hint is not at the right edge's area", screens[i].name, k_sizes[z]);
                  if (!CGRectContainsRect(g.safe, r)) FAIL("%s %s: the hint leaves the safe area", screens[i].name, k_sizes[z]);
@@ -764,11 +1054,13 @@ index 617cb25..1e8a7cf 100644
                  DmPadShape me = {CGPointZero, 0, r, YES, g.safe, -1};
                  for (int k = 0; k < n; k++) if (dm_pad_shapes_overlap(&me, &sh[k])) FAIL("%s %s: the hint covers shape %d", screens[i].name, k_sizes[z], sh[k].id);
              }
-@@ -348,6 +370,7 @@ int main(void) {
+@@ -348,6 +410,9 @@ int main(void) {
      check_layout_values();
      check_arrangement(screens, nscreens);
      check_duo_outer_custom_bounds();
 +    for (int i = 0; i < nscreens; i++) if (strstr(screens[i].name, "iPhone") && screens[i].bounds.size.width > screens[i].bounds.size.height && !screens[i].partiallyOpen) check_arms_and_ring(&screens[i]);
++
++    for (int i = 0; i < nscreens; i++) check_edit(&screens[i]);
  
      if (!g_fail) printf("ok: %d screens, %d arrangements\n", nscreens, g_arranged);
      return g_fail > 100 ? 100 : g_fail;
