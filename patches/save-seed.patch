@@ -4,13 +4,13 @@
      NSString *dm = program_env();
      if (!dm) { romfs_identity_report(doc); fprintf(stderr, "boot: game files not found (Documents/romfs.img, Documents/romfs or <App>/romfs)\n"); dm_session_events_end_boot_failed(); return 0; }
      setenv("DM_SAVE", [doc stringByAppendingPathComponent:@"save"].fileSystemRepresentation, 0);
-+    // A save packed in the app (<App>/save_seed) is the starting save; an existing Documents/save is never touched
++    // A save packed in the app (<App>/save_seed) is the starting save; a Documents/save that holds anything is never touched (boot made the empty folder above)
 +    NSString *seed = [res stringByAppendingPathComponent:@"save_seed"], *save = [doc stringByAppendingPathComponent:@"save"], *part = [doc stringByAppendingPathComponent:@"save.seed"];
-+    if ([fm fileExistsAtPath:seed] && ![fm fileExistsAtPath:save]) {
++    if ([fm fileExistsAtPath:seed] && ![fm contentsOfDirectoryAtPath:save error:nil].count) {
 +        NSError *seed_err = nil;
 +        [fm removeItemAtPath:part error:nil];
-+        bool seeded = [fm copyItemAtPath:seed toPath:part error:&seed_err] && [fm moveItemAtPath:part toPath:save error:&seed_err];
-+        fprintf(stderr, "boot: packed save %s\n", seeded ? "installed" : seed_err.localizedDescription.UTF8String);
++        bool seeded = [fm copyItemAtPath:seed toPath:part error:&seed_err] && (rmdir(save.fileSystemRepresentation) == 0 || errno == ENOENT) && [fm moveItemAtPath:part toPath:save error:&seed_err];
++        fprintf(stderr, "boot: packed save %s\n", seeded ? "installed" : seed_err ? seed_err.localizedDescription.UTF8String : strerror(errno));
 +    }
      setenv("DM_TEMP", [doc stringByAppendingPathComponent:@"temp"].fileSystemRepresentation, 0);
      setenv("DM_ALBUM_DIR", [doc stringByAppendingPathComponent:@"album"].fileSystemRepresentation, 0);   // local album screenshots (hle_album.c), visible in Files; created lazily on first save
