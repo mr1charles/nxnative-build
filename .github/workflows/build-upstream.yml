@@ -101,6 +101,8 @@ jobs:
         run: |
           EXTRA=()
           if [ -n "$ENV_LINES" ]; then echo "$ENV_LINES" | tr ';' '\n' > "$RUNNER_TEMP/env.txt"; EXTRA=(--env-file "$RUNNER_TEMP/env.txt"); fi
+          # *.glslc in the draft: shaders the game makes at run time, saved on a phone (DM_NVN_SHDUMP)
+          if ls "$RUNNER_TEMP"/game/*.glslc >/dev/null 2>&1; then mkdir -p "$RUNNER_TEMP/play"; mv "$RUNNER_TEMP"/game/*.glslc "$RUNNER_TEMP/play/"; EXTRA+=(--glslc-play "$RUNNER_TEMP/play"); fi
           set +e
           python3 scripts/build_ipa_from_nsp.py "$RUNNER_TEMP/game" -k "$RUNNER_TEMP/prod.keys" --gpu none --progress lines "${EXTRA[@]}" > "$RUNNER_TEMP/pack.log" 2>&1
           rc=$?
