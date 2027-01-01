@@ -47,6 +47,14 @@ jobs:
       - uses: actions/setup-dotnet@v4   # nx_extract needs the 10.0 runtime
         with:
           dotnet-version: '10.0.x'
+      - name: Free disk space (big games; the runner is thrown away after the job)
+        run: |
+          keep=$(realpath /Applications/Xcode_27.2.app)
+          for x in /Applications/Xcode*.app; do
+            [ -L "$x" ] || [ "$(realpath "$x")" = "$keep" ] || sudo rm -rf "$x"
+          done
+          sudo rm -rf "$HOME/Library/Android"
+          df -h /System/Volumes/Data | tail -1
       - name: Tools
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -73,7 +81,7 @@ jobs:
           # join NAME.part00, NAME.part01, … into NAME, separately for every split file
           for p0 in "$RUNNER_TEMP"/game/*.part00; do
             [ -e "$p0" ] || continue
-            base="${p0%.part00}"; cat "$base".part[0-9][0-9] > "$base"; rm -f "$base".part[0-9][0-9]
+            base="${p0%.part00}"; for p in "$base".part[0-9][0-9]; do cat "$p" >> "$base"; rm -f "$p"; done
           done
           # release asset names cannot keep [ ]: NAME_<16-hex title ID>_<version>.nsp becomes "NAME [ID][version].nsp" for a dump without a ticket
           for n in "$RUNNER_TEMP"/game/*_????????????????_*.nsp; do
@@ -112,8 +120,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"; n=0
           while IFS= read -r -d '' f; do
             b=$(basename "$f" .ipa | tr -c 'A-Za-z0-9._-' '_' | sed 's/_*$//')
-            python3 -c 'import sys; exec("f=open(sys.argv[1],\"rb\")\ni=0\nwhile True:\n c=f.read(int(sys.argv[3]))\n if not c: break\n open(\"%s%02d\"%(sys.argv[2],i),\"wb\").write(c)\n i+=1")' "$f" "$RUNNER_TEMP/out/$b.ipa.part" 1992294400
-            for p in "$RUNNER_TEMP/out/$b.ipa.part"*; do up "$p" "$(basename "$p")"; n=$((n+1)); done
+            sz=$(stat -f%z "$f"); i=0   # one piece on disk at a time
+            while [ $((i*1992294400)) -lt "$sz" ]; do
+              p="$RUNNER_TEMP/out/$b.ipa.part$(printf %02d $i)"
+              dd if="$f" of="$p" bs=1048576 skip=$((i*1900)) count=1900 2>/dev/null
+              up "$p" "$(basename "$p")"; rm -f "$p"; n=$((n+1)); i=$((i+1))
+            done
             shasum -a 256 "$f" | awk '{print $1}' > "$RUNNER_TEMP/out/$b.ipa.sha256"; up "$RUNNER_TEMP/out/$b.ipa.sha256" "$b.ipa.sha256"
           done < <(find . "$RUNNER_TEMP" -name '*.ipa' -not -path "$RUNNER_TEMP/out/*" -print0 2>/dev/null)
           if [ -f "$RUNNER_TEMP/pack.log" ]; then gzip -c "$RUNNER_TEMP/pack.log" > "$RUNNER_TEMP/out/pack.log.gz"; up "$RUNNER_TEMP/out/pack.log.gz" "pack-${GITHUB_RUN_ID}.log.gz"; fi
