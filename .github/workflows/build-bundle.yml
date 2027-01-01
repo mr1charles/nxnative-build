@@ -1,7 +1,7 @@
 name: Build shared app parts
 # One shared iPhone app (LNPANDY/NX2Apple, MIT) for several games. part=shell builds the empty app; part=game builds one game's framework
 # and its data image. The parts are put together off this repo. Same privacy rules as build-upstream.yml: the public log names no game,
-# the results and the full log go to a DRAFT release, no artifacts, no caches. src is a neutral number (a release ID of the private repo).
+# the results and the full log go to a DRAFT release, no artifacts, no caches. src is a neutral number (the ID of a DRAFT release here).
 on:
   workflow_dispatch:
     inputs:
@@ -9,7 +9,7 @@ on:
         type: choice
         options: [shell, game]
       src:
-        description: "game: release ID(s) in the private repo, separated by commas"
+        description: "game: draft release ID(s) in this repo, separated by commas"
         type: string
         default: ""
       out_name:
@@ -68,15 +68,16 @@ jobs:
         if: inputs.part == 'game'
         env:
           PROD_KEYS_B64: ${{ secrets.PROD_KEYS_B64 }}
-          GH_TOKEN: ${{ secrets.GAMES_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           SRC: ${{ inputs.src }}
         run: |
           test -n "$PROD_KEYS_B64" && test -n "$GH_TOKEN"; [[ "$SRC" =~ ^[0-9]+(,[0-9]+)*$ ]]
           umask 077; G="$RUNNER_TEMP/game"; mkdir -p "$G"
           echo "$PROD_KEYS_B64" | base64 -d > "$RUNNER_TEMP/prod.keys"
           for rid in ${SRC//,/ }; do
-            gh api "repos/mr1charles/nxnative-games/releases/$rid/assets" --paginate --jq '.[]|"\(.id) \(.name)"' | while read -r id name; do
-              gh api -H "Accept: application/octet-stream" "repos/mr1charles/nxnative-games/releases/assets/$id" > "$G/$name"
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/$rid" --jq .draft)" = true ]
+            gh api "repos/$GITHUB_REPOSITORY/releases/$rid/assets" --paginate --jq '.[]|"\(.id) \(.name)"' | while read -r id name; do
+              gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$G/$name"
             done
           done
           for p0 in "$G"/*.part00; do
