@@ -18,6 +18,10 @@ on:
         description: "Name of the draft release for the IPA pieces and build log, a neutral name (it shows in the public log)"
         type: string
         default: out-1
+      have_romfs:
+        description: "Update of an installed app: size in bytes of the romfs.img it has. The app is then uploaded without it, and the image only if the new one differs in size"
+        type: string
+        default: ""
       source_sha:
         description: "seedds/nxnative commit to build"
         type: string
@@ -28,7 +32,7 @@ jobs:
   ipa:
     if: github.actor == github.repository_owner
     runs-on: xcode-27
-    timeout-minutes: 240
+    timeout-minutes: 355
     defaults:
       run:
         shell: bash -eo pipefail {0}
@@ -47,6 +51,14 @@ jobs:
       - uses: actions/setup-dotnet@v4   # nx_extract needs the 10.0 runtime
         with:
           dotnet-version: '10.0.x'
+      - name: Free disk space (big games; the runner is thrown away after the job)
+        run: |
+          keep=$(realpath /Applications/Xcode_27.2.app)
+          for x in /Applications/Xcode*.app; do
+            [ -L "$x" ] || [ "$(realpath "$x")" = "$keep" ] || sudo rm -rf "$x"
+          done
+          sudo rm -rf "$HOME/Library/Android"
+          df -h /System/Volumes/Data | tail -1
       - name: Tools
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -73,13 +85,14 @@ jobs:
           # join NAME.part00, NAME.part01, … into NAME, separately for every split file
           for p0 in "$RUNNER_TEMP"/game/*.part00; do
             [ -e "$p0" ] || continue
-            base="${p0%.part00}"; cat "$base".part[0-9][0-9] > "$base"; rm -f "$base".part[0-9][0-9]
+            base="${p0%.part00}"; mv "$p0" "$base"   # one piece at a time: no second copy on disk
+            for p in "$base".part[0-9][0-9]; do [ -e "$p" ] || continue; cat "$p" >> "$base"; rm -f "$p"; done
           done
           # release asset names cannot keep [ ]: NAME_<16-hex title ID>_<version>.nsp becomes "NAME [ID][version].nsp" for a dump without a ticket
-          for n in "$RUNNER_TEMP"/game/*_????????????????_*.nsp; do
+          for n in "$RUNNER_TEMP"/game/*_????????????????_*.nsp "$RUNNER_TEMP"/game/*_????????????????_*.xci; do
             [ -e "$n" ] || continue
-            b=$(basename "$n" .nsp); id=$(echo "$b" | grep -oE '[0-9A-Fa-f]{16}' | head -1); [ -n "$id" ] || continue
-            mv "$n" "$RUNNER_TEMP/game/${b%%_*} [$id][${b##*_}].nsp"
+            x="${n##*.}"; b=$(basename "$n" ".$x"); id=$(echo "$b" | grep -oE '[0-9A-Fa-f]{16}' | head -1); [ -n "$id" ] || continue
+            mv "$n" "$RUNNER_TEMP/game/${b%%_*} [$id][${b##*_}].$x"
           done
           echo "game files: $(ls "$RUNNER_TEMP/game" | wc -l), $(du -sh "$RUNNER_TEMP/game" | cut -f1)"
       - name: Pack (output goes to the private build log only)
@@ -100,6 +113,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OUT_NAME: ${{ inputs.out_name }}
+          HAVE_ROMFS: ${{ inputs.have_romfs }}
         run: |
           rid=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[]|select(.draft and .name==\"$OUT_NAME\")|.id" | head -1)
           if [ -z "$rid" ]; then rid=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$OUT_NAME-tag" -f name="$OUT_NAME" -F draft=true --jq .id); fi
@@ -112,9 +126,23 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"; n=0
           while IFS= read -r -d '' f; do
             b=$(basename "$f" .ipa | tr -c 'A-Za-z0-9._-' '_' | sed 's/_*$//')
-            python3 -c 'import sys; exec("f=open(sys.argv[1],\"rb\")\ni=0\nwhile True:\n c=f.read(int(sys.argv[3]))\n if not c: break\n open(\"%s%02d\"%(sys.argv[2],i),\"wb\").write(c)\n i+=1")' "$f" "$RUNNER_TEMP/out/$b.ipa.part" 1992294400
-            for p in "$RUNNER_TEMP/out/$b.ipa.part"*; do up "$p" "$(basename "$p")"; n=$((n+1)); done
-            shasum -a 256 "$f" | awk '{print $1}' > "$RUNNER_TEMP/out/$b.ipa.sha256"; up "$RUNNER_TEMP/out/$b.ipa.sha256" "$b.ipa.sha256"
+            if [ -n "$HAVE_ROMFS" ]; then
+              X="$RUNNER_TEMP/slim"; mkdir -p "$X"; unzip -q "$f" -d "$X"; rm -f "$f"
+              img=$(find "$X/Payload" -maxdepth 2 -name romfs.img); test -s "$img"
+              sz=$(stat -f%z "$img"); echo "$sz $(shasum -a 256 "$img" | cut -d' ' -f1)" > "$RUNNER_TEMP/out/romfs.txt"; up "$RUNNER_TEMP/out/romfs.txt" romfs.txt
+              mv "$img" "$RUNNER_TEMP/romfs.img"; list="$RUNNER_TEMP/app.tar.zst"; COPYFILE_DISABLE=1 tar -C "$X/Payload" --zstd -cf "$list" .; rm -rf "$X"
+              [ "$sz" = "$HAVE_ROMFS" ] || list="$list $RUNNER_TEMP/romfs.img"
+            else list="$f"; fi
+            for w in $list; do
+              case "$w" in *.ipa) o="$b.ipa";; *) o=$(basename "$w");; esac
+              shasum -a 256 "$w" | awk '{print $1}' > "$RUNNER_TEMP/out/$o.sha256"; up "$RUNNER_TEMP/out/$o.sha256" "$o.sha256"
+              sz=$(stat -f%z "$w"); i=0   # one piece on disk at a time
+              while [ $((i*1992294400)) -lt "$sz" ]; do
+                p="$RUNNER_TEMP/out/$o.part$(printf %02d $i)"
+                dd if="$w" of="$p" bs=1048576 skip=$((i*1900)) count=1900 2>/dev/null
+                up "$p" "$(basename "$p")"; rm -f "$p"; n=$((n+1)); i=$((i+1))
+              done
+            done
           done < <(find . "$RUNNER_TEMP" -name '*.ipa' -not -path "$RUNNER_TEMP/out/*" -print0 2>/dev/null)
           if [ -f "$RUNNER_TEMP/pack.log" ]; then gzip -c "$RUNNER_TEMP/pack.log" > "$RUNNER_TEMP/out/pack.log.gz"; up "$RUNNER_TEMP/out/pack.log.gz" "pack-${GITHUB_RUN_ID}.log.gz"; fi
           echo "uploaded $n IPA piece(s) to the draft"
