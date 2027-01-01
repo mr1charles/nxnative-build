@@ -44,6 +44,8 @@ jobs:
         run: |
           gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/patches/controls.patch?ref=$GITHUB_SHA" > "$RUNNER_TEMP/controls.patch"
           git apply "$RUNNER_TEMP/controls.patch"
+          gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/patches/save-seed.patch?ref=$GITHUB_SHA" > "$RUNNER_TEMP/save-seed.patch"
+          git apply "$RUNNER_TEMP/save-seed.patch"
       - uses: actions/setup-dotnet@v4   # nx_extract needs the 10.0 runtime
         with:
           dotnet-version: '10.0.x'
