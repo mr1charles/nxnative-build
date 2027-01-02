@@ -57,7 +57,8 @@ static void run(void) {
     printf("button\n"); UIButton *shown = nil; for (UIView *x in v.subviews) if ([x isKindOfClass:UIButton.class]) shown = (UIButton *)x;
     CHECK(shown && !shown.hidden && [shown.accessibilityLabel isEqual:@"Record clips"]);   // there before recording is on
     printf("reset\n"); double t0 = CACurrentMediaTime(); [b reset]; CHECK(b.bytes == 0 && CACurrentMediaTime() - t0 < 0.5);   // turning clips off must not stop the game
-    feed(b, 50, 54); CHECK(b.seconds >= 2);   // and they can be turned on again end_test("TEST PASSED", __LINE__);
+    feed(b, 50, 54); CHECK(b.seconds >= 2);   // and they can be turned on again
+    end_test("TEST PASSED", __LINE__);
 }
 @interface App : UIResponder <UIApplicationDelegate>
 @end
