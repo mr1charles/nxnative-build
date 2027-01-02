@@ -22,7 +22,8 @@ static void shot(NSString *name) {
 }
 static UIButton *button(void) { for (UIView *v in g_win.subviews) if ([v isKindOfClass:UIButton.class]) return (UIButton *)v; return nil; }
 static void run(void) {
-    spin(2.5); CHECK(button() && !button().hidden); shot(@"gta-button");
+    spin(2.5); CHECK(button() && !button().hidden); UIViewController *r = g_win.rootViewController; g_win.rootViewController = nil; g_win.rootViewController = r;   // what SDL does when the game's picture arrives
+    CHECK(g_win.subviews.lastObject != button()); spin(1.5); CHECK(g_win.subviews.lastObject == button() && !button().hidden); shot(@"gta-button");
     CHECK(dm_sw2_status() == 0 && dm_sw2_pair() && dm_sw2_status() != 0);
     id s = ((id (*)(id, SEL, id, uint16_t, int))objc_msgSend)([NSClassFromString(@"S2Session") alloc], sel_registerName("initWith:pid:use:"), nil, S2_PID_PRO, S2_ADV_TAKE);
     ((void (*)(id, SEL))objc_msgSend)(s, sel_registerName("attachPad")); CHECK(g_up && !strcmp(dm_sw2_pad_name(0), "Pro Controller 2"));

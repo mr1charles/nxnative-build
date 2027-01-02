@@ -64,6 +64,10 @@ __attribute__((used)) static const dm_switch2_front g_s2front = {.attach = gta_a
 
 void dm_gta_test_read(void) { if (g_front.read) g_front.read(g_pads); }   // a report, for the simulator test
 
+static void note(const char *s) {   // what happened in this start, for the laptop to read: Documents/switch2.txt
+    static BOOL again; FILE *f = fopen([NSHomeDirectory() stringByAppendingPathComponent:@"Documents/switch2.txt"].fileSystemRepresentation, again ? "a" : "w"); again = YES;
+    if (f) { fprintf(f, "%.0f %s\n", NSProcessInfo.processInfo.systemUptime, s); fclose(f); }
+}
 static UIButton *g_button;
 @interface DmGamepad : UIView   // Addon.m's game view
 - (void)tick;
@@ -80,7 +84,8 @@ static UIButton *g_button;
         g_button.accessibilityLabel = @"Pair a Switch 2 controller"; g_button.bounds = CGRectMake(0, 0, 44, 36); g_button.alpha = 0.6;
         [g_button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
     }
-    if (g_button.superview != w) { g_button.center = CGPointMake(w.safeAreaInsets.left + 0.30 * w.bounds.size.height, 24); [w addSubview:g_button]; }
+    if (g_button.superview != w) { g_button.center = CGPointMake(w.safeAreaInsets.left + 0.30 * w.bounds.size.height, 24); [w addSubview:g_button]; note("icon added"); }
+    if (w.subviews.lastObject != g_button) { [w bringSubviewToFront:g_button]; note("icon was covered, in front again"); }   // SDL puts its picture into the window again when the game starts
     g_button.hidden = g_pads || w.rootViewController.presentedViewController;
 }
 - (void)drag:(UIPanGestureRecognizer *)g {
@@ -97,10 +102,10 @@ __attribute__((constructor)) static void gta_start(void) {
     dispatch_async(dispatch_get_main_queue(), ^{   // the app's libraries are loaded by then
         struct { const char *n; void **f; } want[] = {{"SDL_AttachVirtualJoystick", (void **)&sdl_attach}, {"SDL_DetachVirtualJoystick", (void **)&sdl_detach}, {"SDL_OpenJoystick", (void **)&sdl_open},
             {"SDL_CloseJoystick", (void **)&sdl_close}, {"SDL_SetJoystickVirtualAxis", (void **)&sdl_axis}, {"SDL_SetJoystickVirtualButton", (void **)&sdl_button}};
-        for (int i = 0; i < 6; i++) if (!(*want[i].f = dlsym(RTLD_DEFAULT, want[i].n))) { LOG("[gta] %s not found: off", want[i].n); return; }
+        for (int i = 0; i < 6; i++) if (!(*want[i].f = dlsym(RTLD_DEFAULT, want[i].n))) { LOG("[gta] %s not found: off", want[i].n); note(want[i].n); note("not found: off"); return; }
         g_info = (void *)method_setImplementation(class_getInstanceMethod(NSBundle.class, @selector(objectForInfoDictionaryKey:)), (IMP)info);
         static DmGamepad *game; game = [[DmGamepad alloc] initWithFrame:CGRectZero];   // Addon.m: the game is running, pads go straight to it
         NSTimer *t = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *x) { (void)x; [game tick]; }]; [NSRunLoop.mainRunLoop addTimer:t forMode:NSRunLoopCommonModes];
-        LOG("[gta] ready");
+        LOG("[gta] ready"); note("ready");
     });
 }
