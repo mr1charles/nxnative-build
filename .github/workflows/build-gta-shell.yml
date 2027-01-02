@@ -1,0 +1,83 @@
+name: Build GTA shell (touch layout)
+# The iPhone shell of andrewnakas/gtav-recomp (GPL-3.0), from its published source archive, with patches/gtav-touch.py on top.
+# No game code or game data is used or produced here: the player's own computer adds that later.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        default: v0.6.2
+      sha256:
+        type: string
+        default: 2c176269d93e263087c54f0f4033878f79b0220888b62a049f321f6c724f6e86
+permissions:
+  contents: read
+jobs:
+  shell:
+    if: github.actor == github.repository_owner
+    runs-on: macos-15
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    env:
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      V: ${{ inputs.version }}
+      SUM: ${{ inputs.sha256 }}
+      IOS: >-
+        -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos
+        -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0
+        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+        -DCMAKE_C_FLAGS=-mcpu=apple-a15 -DCMAKE_CXX_FLAGS=-mcpu=apple-a15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Source and patches
+        run: |
+          which ninja || brew install ninja
+          xcodebuild -version; cmake --version | head -1
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o s.tar.xz "https://github.com/andrewnakas/gtav-recomp/releases/download/$V/gtav-recomp-src-$V.tar.xz"
+          echo "$SUM  s.tar.xz" | shasum -a 256 -c
+          tar -xJf s.tar.xz && rm s.tar.xz
+          S="$RUNNER_TEMP/gtav-recomp-src"; G="$S/gtav-recomp"
+          a() { (cd "$S/$1" && git apply "$G/$2"); }
+          a rexglue-sdk rexglue-sdk-gtav-linux.patch
+          a rexglue-sdk/thirdparty/sdl3 sdl3-gtav.patch
+          a rexglue-sdk/thirdparty/FFmpeg ffmpeg-gtav.patch
+          a plume plume-gtav.patch
+          a XenosRecomp xenosrecomp-gtav.patch
+          mv "$S/rexglue-sdk" "$G/"; mv "$S/plume" "$S/XenosRecomp" "$G/thirdparty/"
+          python3 -I "$GITHUB_WORKSPACE/patches/gtav-touch.py" "$G"
+          echo "G=$G" >> "$GITHUB_ENV"
+      - name: SDK runtime
+        run: |
+          cd "$G/rexglue-sdk"
+          cmake -S . -B out/build/ios-arm64 $IOS -DCMAKE_CXX_STANDARD=23 -DREXGLUE_ENABLE_TRACY=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/out/install/ios-arm64" | tail -20
+          ninja -C out/build/ios-arm64 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]|warning' | tail -60
+          cmake --install out/build/ios-arm64 | tail -3
+      - name: Shell
+        run: |
+          cd "$G/gtav"
+          P="$G/rexglue-sdk/out/install/ios-arm64"
+          cmake -S . -B ../build/ios-shell $IOS -DGTAV_GAME_DLL=ON -DCMAKE_PREFIX_PATH="$P" -DCMAKE_FIND_ROOT_PATH="$P" | tail -20
+          ninja -C ../build/ios-shell 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]|warning' | tail -60
+      - name: Collect
+        run: |
+          O="$RUNNER_TEMP/o"; B="$G/build/ios-shell"; mkdir -p "$O"
+          cp "$B/gtav_fast.app/gtav_fast" "$O/gtav"
+          cp "$G"/rexglue-sdk/out/install/ios-arm64/lib/*.dylib "$O/"
+          cp "$B"/game_interface/{gtav_hooks.h,gtav_game.exports,gtav_game.undefs} "$O/"
+          install_name_tool -add_rpath @executable_path "$O/gtav" || true
+          strip -S -x "$O/gtav" "$O"/*.dylib
+          for f in "$O/gtav" "$O"/*.dylib; do codesign --remove-signature "$f" || true; done
+          otool -L "$O/gtav" | grep gtav_game.dylib
+          ls -la "$O"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gta-shell
+          path: ${{ runner.temp }}/o
+          if-no-files-found: error
+          retention-days: 3
