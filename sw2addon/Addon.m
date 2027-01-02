@@ -45,7 +45,9 @@ static BOOL find_symbols(Class cls) {
     for (uint32_t i = 0; i < st->nsyms; i++) {
         if ((sy[i].n_type & N_STAB) || (sy[i].n_type & N_TYPE) != N_SECT || sy[i].n_un.n_strx >= st->strsize) continue;
         const char *n = str + sy[i].n_un.n_strx;
+#ifndef GTA   // there the add-on itself holds the Bluetooth code
         if (!strcmp(n, "_dm_sw2_pair")) { SAY("this game has the pairing screen itself\n"); return NO; }
+#endif
         for (int k = 0; k < 9; k++) if (!strcmp(n, want[k].name)) { *want[k].to = (void *)(slide + sy[i].n_value); seen[k]++; }
     }
     for (int k = 0; k < 9; k++) if (seen[k] != 1) { SAY("%s found %d times: off\n", want[k].name, seen[k]); return NO; }   // twice: which one is not known
