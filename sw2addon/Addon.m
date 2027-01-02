@@ -36,7 +36,7 @@ static BOOL find_symbols(Class cls) {
     intptr_t slide = (intptr_t)h - (intptr_t)tx->vmaddr; const char *base = (const char *)(slide + le->vmaddr - le->fileoff);
     const struct nlist_64 *sy = (const void *)(base + st->symoff); const char *str = base + st->stroff;
     struct { const char *name; void **to; } want[] = {{"_dm_switch2_start", (void **)&g_start}, {"_dm_switch2_pads", (void **)&g_list}, {"_g_front", (void **)&g_front},
-        {"_g_central", (void **)&g_central}, {"_g_delegate", (void **)&g_delegate}, {"_g_sessions", (void **)&g_sessions}, {"_g_s2front", (void **)&g_game_front}};
+        {"_g_central", (void **)(void *)&g_central}, {"_g_delegate", (void **)(void *)&g_delegate}, {"_g_sessions", (void **)(void *)&g_sessions}, {"_g_s2front", (void **)(void *)&g_game_front}};
     int seen[7] = {0};
     for (uint32_t i = 0; i < st->nsyms; i++) {
         if ((sy[i].n_type & N_STAB) || (sy[i].n_type & N_TYPE) != N_SECT || sy[i].n_un.n_strx >= st->strsize) continue;
