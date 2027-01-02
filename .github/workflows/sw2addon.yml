@@ -9,7 +9,7 @@ permissions:
 jobs:
   addon:
     if: github.actor == github.repository_owner
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 25
     defaults:
       run:
@@ -21,7 +21,7 @@ jobs:
         with: {repository: seedds/nxnative, ref: 1e33142ff576c3259f2fead9ecc98e4d6c92eee1, path: up, persist-credentials: false}
       - name: Build for the iPhone
         run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version
           self/sw2addon/build.sh "$PWD/up" "$PWD/out" iphoneos
       - uses: actions/upload-artifact@v4
         with: {name: addon, path: out/Switch2Pairing.dylib}
