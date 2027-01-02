@@ -96,8 +96,11 @@ float dm_sw2_pad_axis(int i, int k) {
     return k & 1 ? y : x;
 }
 // The game splits a pair when SL + SR are held and joins it when L + R are; here the same from the screen
+static NSString *const kTwo = @"sw2.twoPlayers";   // PairingScreen.swift saves it
+static BOOL two_players(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kTwo]; }
 void dm_sw2_share(bool on) {
     id left = nil, right = nil;
+    for (s2_pad *p = g_list(); p; p = p->next) if (!p->st.pro.have && p->st.left.have != p->st.right.have) p->alone = on;   // alone: the next Joy-Con starts a pad of its own
     for (id s in (*g_sessions).allValues) {
         s2_pad *p = ((s2_pad *(*)(id, SEL))objc_msgSend)(s, sel_registerName("pad")); if (!p || p->st.pro.have) continue;
         BOOL pair = p->st.left.have && p->st.right.have, r = [[s valueForKey:@"pid"] intValue] == S2_PID_JOYCON_R;
@@ -106,6 +109,9 @@ void dm_sw2_share(bool on) {
     }
     if (left && right && [right respondsToSelector:sel_registerName("joinPadOf:")]) ((void (*)(id, SEL, id))objc_msgSend)(right, sel_registerName("joinPadOf:"), left);
 }
+// L + R held would make two players one again: not with 2 Players on
+static void (*g_join)(id, SEL, id);
+static void join_pad(id self, SEL cmd, id stay) { if (!two_players()) g_join(self, cmd, stay); }
 // While the screen is open its button presses stay out of the game behind it
 static void (*g_held_read)(s2_pad *); static int (*g_held_blocked)(void); static BOOL g_held;
 static int held_blocked(void) { return 1; }
@@ -122,6 +128,7 @@ static id (*g_init)(id, SEL, CGRect);
 static id pad_view_init(id self, SEL cmd, CGRect r) {
     CBCentralManager *central = *g_central; id delegate = *g_delegate; NSMutableDictionary *sessions = *g_sessions;
     BOOL keep = g_on && !g_playing && central;
+    if (two_players()) setenv("DM_PAD_MERGE", "0", 1);
     if (g_on) { setenv("DM_SW2", "1", 1); [NSUserDefaults.standardUserDefaults setObject:@"1" forKey:@"launcher.DM_SW2"]; }   // Play saved the settings screen's older choice
     self = g_init(self, cmd, r);
     g_playing = YES;
@@ -166,6 +173,8 @@ __attribute__((constructor)) static void addon_start(void) {
     Method m = class_getInstanceMethod(pad, @selector(initWithFrame:)), a = class_getInstanceMethod(UIViewController.class, @selector(viewWillAppear:));
     if (!m || !a || !class_getInstanceVariable(pad, "_menu")) { SAY("the game view is not as expected: off\n"); return; }
     g_init = (void *)method_getImplementation(m); class_replaceMethod(pad, @selector(initWithFrame:), (IMP)pad_view_init, method_getTypeEncoding(m));
+    Method j = class_getInstanceMethod(objc_getClass("S2Session"), sel_registerName("joinPadOf:")); if (j) g_join = (void *)method_setImplementation(j, (IMP)join_pad);
+    [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) { (void)t; if (two_players() && *g_central) dm_sw2_share(true); }];   // also in the game, when a controller comes later
     g_appear = (void *)method_setImplementation(a, (IMP)view_will_appear);
     SAY("ready\n");
 }

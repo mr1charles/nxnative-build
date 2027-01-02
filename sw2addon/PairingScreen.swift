@@ -21,7 +21,7 @@ private func keys(_ kind: Int) -> [Key] {
     func k(_ bit: UInt32, _ name: String, _ mark: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 20, _ h: CGFloat = 20, _ round: Bool = true) -> Key { Key(bit: bit, name: name, mark: mark, x: x, y: y, w: w, h: h, round: round) }
     if kind == 0 {
         return [k(0x800000, "ZL", "ZL", 100, 14, 66, 17), k(0x80, "ZR", "ZR", 260, 14, 66, 17), k(0x400000, "L", "L", 96, 34, 76, 14), k(0x40, "R", "R", 264, 34, 76, 14),
-                k(0x100, "Minus", "−", 146, 64, 15, 15), k(0x200, "Plus", "+", 214, 64, 15, 15), k(0x2000, "Capture", "", 158, 88, 13, 13, false), k(0x1000, "Home", "⌂", 202, 88, 15, 15), k(0x4000, "C", "C", 202, 108, 14, 14, false),
+                k(0x100, "Minus", "−", 146, 64, 15, 15), k(0x200, "Plus", "+", 214, 64, 15, 15), k(0x2000, "Capture", "", 158, 88, 13, 13, false), k(0x1000, "Home", "⌂", 206, 86, 15, 15), k(0x4000, "C", "C", 194, 105, 13, 13, false),
                 k(0x2, "X", "X", 266, 62), k(0x4, "B", "B", 266, 104), k(0x1, "Y", "Y", 245, 83), k(0x8, "A", "A", 287, 83),
                 k(0x20000, "Up", "▲", 140, 112, 17, 17, false), k(0x10000, "Down", "▼", 140, 146, 17, 17, false), k(0x80000, "Left", "◀", 123, 129, 17, 17, false), k(0x40000, "Right", "▶", 157, 129, 17, 17, false),
                 k(0x800, "Left stick press", "", 94, 83, 42, 42), k(0x400, "Right stick press", "", 220, 129, 42, 42), k(0x2000000, "GL", "GL", 46, 176, 26, 15), k(0x1000000, "GR", "GR", 314, 176, 26, 15)]
@@ -57,8 +57,8 @@ private struct ControllerArt: View {
 
     var body: some View {
         Canvas { c, size in
-            let k = min(size.width / 360, size.height / 240)
-            c.translateBy(x: (size.width - 360 * k) / 2, y: (size.height - 240 * k) / 2); c.scaleBy(x: k, y: k)
+            let k = min(size.width / 360, size.height / 240), aside: CGFloat = pad.kind == 2 ? 48 : pad.kind == 3 ? -48 : 0   // one Joy-Con: in the middle
+            c.translateBy(x: (size.width - 360 * k) / 2 + aside * k, y: (size.height - 240 * k) / 2); c.scaleBy(x: k, y: k)
             let shell = GraphicsContext.Shading.linearGradient(Gradient(colors: [Color(white: 0.17), Color(white: 0.09)]), startPoint: .init(x: 0, y: 30), endPoint: .init(x: 0, y: 225))
             let all = keys(pad.kind)
             func draw(_ b: Key) {
@@ -134,10 +134,10 @@ struct PairingScreen: View {
         if list.isEmpty && testing { testing = false }
         for p in list where testing && p.buttons & ~(tested[p.id] ?? 0) != 0 { tested[p.id, default: 0] |= p.buttons }
         if list != pads { pads = list }
-        if two && list.contains(where: { $0.kind == 1 }) { dm_sw2_share(true) }   // also a pair that connects later
+        if two { dm_sw2_share(true) }   // at once, so a second Joy-Con never joins the first
     }
     private func choose(_ v: Bool) {
-        two = v; dm_sw2_share(v)
+        two = v; UserDefaults.standard.set(v, forKey: "sw2.twoPlayers"); dm_sw2_share(v)
         if v { setenv("DM_PAD_MERGE", "0", 1); UserDefaults.standard.set("0", forKey: "launcher.DM_PAD_MERGE") }   // every controller its own player
         poll()
     }

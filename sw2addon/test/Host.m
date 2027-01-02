@@ -19,6 +19,7 @@ void dm_motion_clear_joy(int p, int s) { (void)p; (void)s; }
 
 @interface S2Session (Test)
 - (void)attachPad;
+- (void)joinPadOf:(S2Session *)stay;
 @end
 static int g_attached;
 static int game_attach(s2_pad *p) { (void)p; g_attached++; return 1; }
@@ -76,7 +77,11 @@ static void run(void) {
     S2Session *rs = [[S2Session alloc] initWith:(CBPeripheral *)nil pid:S2_PID_JOYCON_R use:S2_ADV_TAKE], *ls = [[S2Session alloc] initWith:(CBPeripheral *)nil pid:S2_PID_JOYCON_L use:S2_ADV_TAKE];
     s2_pad *keep = s.pad; id key = g_sessions.allKeys[0]; [g_sessions removeAllObjects]; rs.pad = ls.pad = keep; g_sessions[[NSUUID UUID]] = rs; g_sessions[[NSUUID UUID]] = ls;
     dm_sw2_share(true); CHECK(dm_sw2_pad_kind(0) == 3 && dm_sw2_pad_kind(1) == 2 && dm_sw2_pad_player(0) == 1 && dm_sw2_pad_player(1) == 0 && dm_sw2_pad_kind(2) == -1);
-    spin(0.3); shot(@"addon-two-players"); dm_sw2_share(false); CHECK(dm_sw2_pad_kind(0) == 1 && dm_sw2_pad_kind(1) == -1);
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"sw2.twoPlayers"]; spin(0.5); shot(@"addon-two-players");
+    [rs joinPadOf:ls]; CHECK(dm_sw2_pad_kind(1) == 2);   // L + R held: still two players
+    { s2_pad *l = ls.pad; l->alone = 0; spin(0.5); CHECK(l->alone); s2_dev r0 = rs.pad->st.right; memset(&rs.pad->st.right, 0, sizeof r0);   // only the left one is there
+      s2_pad *n = s2_pad_for(S2_PID_JOYCON_R); CHECK(n && n != l); s2_pad_unlink(n); free(n); rs.pad->st.right = r0; }   // a right one that connects later does not join it
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"sw2.twoPlayers"]; dm_sw2_share(false); CHECK(dm_sw2_pad_kind(0) == 1 && dm_sw2_pad_kind(1) == -1);
     [g_sessions removeAllObjects]; g_sessions[key] = s; rs.pad = ls.pad = NULL;
     s.pad->st.left.have = s.pad->st.right.have = 0; s.pad->st.pro.have = 1;
     [g_win.rootViewController dismissViewControllerAnimated:NO completion:nil]; spin(0.5); CHECK(!g_front.blocked && !g_front.read);
