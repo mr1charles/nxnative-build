@@ -1,0 +1,95 @@
+// Simulator test of the add-on: a stand-in game with the real, unchanged Bluetooth code (pad_switch2_apple.m), a stand-in settings screen and game view
+#import <UIKit/UIKit.h>
+#include "pad_switch2_apple.m"
+#include "Addon.h"
+void dm_pairing_screen(void);
+void dm_log(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fputc('\n', stderr); }
+uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+uint32_t dm_player_npad(int p) { return (uint32_t)p; }
+uint32_t dm_joy_npad(int p, int s) { (void)s; return (uint32_t)p; }
+void dm_joy_colors(int p, int s, const uint8_t c[9]) { (void)p; (void)s; (void)c; }
+void dm_joy_attach(int p, uint32_t s) { (void)p; (void)s; }
+void dm_joy_set(int p, int s, uint64_t b, int32_t x, int32_t y) { (void)p; (void)s; (void)b; (void)x; (void)y; }
+void dm_joy_mouse(int p, int s, int32_t x, int32_t y, uint32_t t) { (void)p; (void)s; (void)x; (void)y; (void)t; }
+int dm_joy_mouse_wanted(int p, int s) { (void)p; (void)s; return 0; }
+void dm_motion_set_hid(int p, const float a[3], const float r[3], uint64_t t) { (void)p; (void)a; (void)r; (void)t; }
+void dm_motion_set_joy(int p, int s, const float a[3], const float r[3], uint64_t t) { (void)p; (void)s; (void)a; (void)r; (void)t; }
+void dm_motion_clear_hid(int p) { (void)p; }
+void dm_motion_clear_joy(int p, int s) { (void)p; (void)s; }
+
+@interface S2Session (Test)
+- (void)attachPad;
+@end
+static int g_attached;
+static int game_attach(s2_pad *p) { (void)p; g_attached++; return 1; }
+static int game_player(s2_pad *p) { (void)p; return g_attached ? 0 : -1; }
+static const dm_switch2_front g_s2front = {.attach = game_attach, .player = game_player};
+
+@interface DmGamepad : UIView
+@end
+@implementation DmGamepad { UIButton *_menu; }
+- (instancetype)initWithFrame:(CGRect)r {
+    if ((self = [super initWithFrame:r])) {
+        _menu = [UIButton buttonWithType:UIButtonTypeCustom]; _menu.menu = [UIMenu menuWithTitle:@"More" children:@[[UIDeferredMenuElement elementWithUncachedProvider:^(void (^d)(NSArray *)) { d(@[]); }]]];
+        dm_switch2_start(&g_s2front);
+    }
+    return self;
+}
+- (UIMenu *)menuNow { return _menu.menu; }
+@end
+@interface TestLauncherViewController : UIViewController   // the add-on looks for "LauncherView" in the class name
+@end
+@implementation TestLauncherViewController
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.view.backgroundColor = [UIColor colorWithWhite:0.11 alpha:1]; self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    UIView *v = [UIView new]; v.backgroundColor = UIColor.darkGrayColor; v.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:v];
+    UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[[v.topAnchor constraintEqualToAnchor:g.topAnchor], [v.bottomAnchor constraintEqualToAnchor:g.bottomAnchor], [v.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:16], [v.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-16]]];
+}
+@end
+
+static UIWindow *g_win;
+#define CHECK(x) do { if (!(x)) { printf("TEST FAILED: %s (line %d)\n", #x, __LINE__); fflush(stdout); exit(1); } } while (0)
+static void spin(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
+static void shot(NSString *name) {
+    spin(1.5);
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithBounds:g_win.bounds];
+    [[r PNGDataWithActions:^(UIGraphicsImageRendererContext *c) { (void)c; [g_win drawViewHierarchyInRect:g_win.bounds afterScreenUpdates:YES]; }] writeToFile:[NSString stringWithFormat:@"%s/%@.png", getenv("SHOT_DIR"), name] atomically:YES];
+}
+static void run(void) {
+    shot(@"addon-launcher");
+    CHECK(g_win.rootViewController.additionalSafeAreaInsets.top == 48);
+    CHECK(dm_sw2_status() == 0 && !dm_sw2_pad_name(0));
+    CHECK(dm_sw2_pair() && g_central && dm_sw2_status() != 0);
+    S2Session *s = [[S2Session alloc] initWith:(CBPeripheral *)nil pid:S2_PID_PRO use:S2_ADV_TAKE];
+    g_sessions[[NSUUID UUID]] = s; [s attachPad];
+    CHECK(dm_sw2_pad_name(0) && !strcmp(dm_sw2_pad_name(0), "Pro Controller 2") && !dm_sw2_pad_name(1));
+    CHECK(s2_player(s.pad) == -1 && dm_sw2_pad_pressed(0) == -1);
+    s.pad->st.pro.r.buttons = S2_A; CHECK(dm_sw2_pad_pressed(0) == 0);
+    dm_pairing_screen(); shot(@"addon-pairing");
+    CHECK(g_win.rootViewController.presentedViewController);
+    [g_win.rootViewController dismissViewControllerAnimated:NO completion:nil]; spin(0.5);
+    // Play: the settings screen saves its older choice, then the game view starts the Bluetooth code again
+    setenv("DM_SW2", "0", 1);
+    CBCentralManager *c = g_central; NSMutableDictionary *all = g_sessions; s2_pad *p = s.pad;
+    DmGamepad *v = [[DmGamepad alloc] initWithFrame:g_win.bounds];
+    CHECK(g_central == c && g_sessions == all && all.count == 1 && g_pads == p && c.delegate == g_delegate);
+    CHECK(g_attached == 1 && g_front.attach == game_attach && s2_player(p) == 0 && atoi(getenv("DM_SW2")) == 1);
+    CHECK([[NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_SW2"] isEqual:@"1"]);
+    CHECK([v menuNow].children.count == 2 && [[v menuNow].children[0].title containsString:@"Switch 2"]);
+    spin(1.2); CHECK(all.count == 1);   // the once-a-second light write still runs
+    printf("TEST PASSED\n"); fflush(stdout); exit(0);
+}
+@interface Scene : UIResponder <UIWindowSceneDelegate>
+@end
+@implementation Scene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)s options:(UISceneConnectionOptions *)o {
+    (void)s; (void)o; g_win = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene]; g_win.rootViewController = [TestLauncherViewController new]; [g_win makeKeyAndVisible];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ run(); });
+}
+@end
+@interface App : UIResponder <UIApplicationDelegate>
+@end
+@implementation App
+@end
+int main(int c, char **v) { @autoreleasepool { [NSUserDefaults.standardUserDefaults removeObjectForKey:@"launcher.DM_SW2"]; return UIApplicationMain(c, v, nil, @"App"); } }

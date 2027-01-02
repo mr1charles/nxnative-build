@@ -1,0 +1,41 @@
+name: Switch 2 pairing add-on
+# Builds one small add-on (no game data) and tests it in the simulator with the unchanged upstream Bluetooth code
+on:
+  push:
+    branches: [pairing]
+    paths: ['sw2addon/**', '.github/workflows/sw2addon.yml']
+permissions:
+  contents: read
+jobs:
+  addon:
+    if: github.actor == github.repository_owner
+    runs-on: xcode-27
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: self, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: seedds/nxnative, ref: 1e33142ff576c3259f2fead9ecc98e4d6c92eee1, path: up, persist-credentials: false}
+      - name: Build for the iPhone
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          self/sw2addon/build.sh "$PWD/up" "$PWD/out" iphoneos
+      - uses: actions/upload-artifact@v4
+        with: {name: addon, path: out/Switch2Pairing.dylib}
+      - name: Test in the simulator
+        run: |
+          self/sw2addon/build.sh "$PWD/up" "$PWD/sim" iphonesimulator
+          A=$PWD/sim/Host.app; mkdir -p "$A/Frameworks" shots; cp self/sw2addon/test/Info.plist "$A/"; cp sim/Switch2Pairing.dylib "$A/Frameworks/"
+          xcrun --sdk iphonesimulator clang -fobjc-arc -g -target arm64-apple-ios26.0-simulator -Iup/dm/host -Iup/dm -Iup/dm/gfx -Iself/sw2addon self/sw2addon/test/Host.m sim/Switch2Pairing.dylib \
+            -framework UIKit -framework Foundation -framework CoreBluetooth -Wl,-rpath,@executable_path/Frameworks -o "$A/Host"
+          codesign -fs - "$A/Frameworks/Switch2Pairing.dylib"; codesign -fs - "$A"
+          DEV=$(xcrun simctl list devices available | grep -E 'iPhone 17( Pro)? \(' | head -1 | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl bootstatus "$DEV" -b >/dev/null; xcrun simctl install "$DEV" "$A"
+          SIMCTL_CHILD_SHOT_DIR="$PWD/shots" perl -e 'alarm 120; exec @ARGV' xcrun simctl launch --console-pty "$DEV" test.sw2addon 2>&1 | tee test.log | tail -30
+          grep -q 'TEST PASSED' test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: addon-shots, path: shots}

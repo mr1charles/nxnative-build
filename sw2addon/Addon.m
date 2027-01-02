@@ -1,0 +1,138 @@
+// Switch 2 pairing add-on: one zContainer tweak for every nxnative game built from seedds/nxnative 1e33142f, so no game is rebuilt. The games already have the
+// Bluetooth code (dm/host/pad_switch2_apple.m); this adds the pairing screen, its two buttons, and keeps a controller paired before Play connected into the game.
+// The game's functions and variables are found by name in its own symbol table. Anything missing, or a game with the screen built in: the add-on does nothing.
+#import <UIKit/UIKit.h>
+#import <CoreBluetooth/CoreBluetooth.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include <dlfcn.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
+#include "pad_switch2_apple.h"
+#include "Addon.h"
+
+void dm_pairing_screen(void);   // PairingScreen.swift
+#define SAY(...) fprintf(stderr, "[sw2 add-on] " __VA_ARGS__)
+
+static int (*g_start)(const dm_switch2_front *);
+static s2_pad *(*g_list)(void);
+static dm_switch2_front *g_front;
+static const dm_switch2_front *g_game_front;   // the game's own front end (DmGamepad.m g_s2front)
+static __strong CBCentralManager **g_central;
+static __strong id *g_delegate;
+static __strong NSMutableDictionary<NSUUID *, id> **g_sessions;
+static BOOL g_on, g_playing;   // pairing was turned on in this start; the game view exists
+
+static BOOL find_symbols(Class cls) {
+    Dl_info di; if (!cls || !dladdr((__bridge const void *)cls, &di)) return NO;
+    const struct mach_header_64 *h = di.dli_fbase; if (h->magic != MH_MAGIC_64) return NO;
+    const struct symtab_command *st = NULL; const struct segment_command_64 *le = NULL, *tx = NULL;
+    const struct load_command *lc = (const void *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++, lc = (const void *)((const char *)lc + lc->cmdsize)) {
+        if (lc->cmd == LC_SYMTAB) st = (const void *)lc;
+        if (lc->cmd == LC_SEGMENT_64) { const struct segment_command_64 *s = (const void *)lc; if (!strcmp(s->segname, SEG_LINKEDIT)) le = s; else if (!strcmp(s->segname, SEG_TEXT)) tx = s; }
+    }
+    if (!st || !le || !tx) return NO;
+    intptr_t slide = (intptr_t)h - (intptr_t)tx->vmaddr; const char *base = (const char *)(slide + le->vmaddr - le->fileoff);
+    const struct nlist_64 *sy = (const void *)(base + st->symoff); const char *str = base + st->stroff;
+    struct { const char *name; void **to; } want[] = {{"_dm_switch2_start", (void **)&g_start}, {"_dm_switch2_pads", (void **)&g_list}, {"_g_front", (void **)&g_front},
+        {"_g_central", (void **)&g_central}, {"_g_delegate", (void **)&g_delegate}, {"_g_sessions", (void **)&g_sessions}, {"_g_s2front", (void **)&g_game_front}};
+    int seen[7] = {0};
+    for (uint32_t i = 0; i < st->nsyms; i++) {
+        if ((sy[i].n_type & N_STAB) || (sy[i].n_type & N_TYPE) != N_SECT || sy[i].n_un.n_strx >= st->strsize) continue;
+        const char *n = str + sy[i].n_un.n_strx;
+        if (!strcmp(n, "_dm_sw2_pair")) { SAY("this game has the pairing screen itself\n"); return NO; }
+        for (int k = 0; k < 7; k++) if (!strcmp(n, want[k].name)) { *want[k].to = (void *)(slide + sy[i].n_value); seen[k]++; }
+    }
+    for (int k = 0; k < 7; k++) if (seen[k] != 1) { SAY("%s found %d times: off\n", want[k].name, seen[k]); return NO; }   // twice: which one is not known
+    return YES;
+}
+
+// Before the game starts no pad is a player
+static int wait_attach(s2_pad *p) { (void)p; return 1; }
+static int wait_player(s2_pad *p) { (void)p; return -1; }
+static const dm_switch2_front g_wait = {.attach = wait_attach, .player = wait_player};
+bool dm_sw2_pair(void) {
+    if (!*g_central) {
+        setenv("DM_SW2", "1", 1);
+        if (!g_start(g_playing ? g_game_front : &g_wait)) return false;
+    }
+    g_on = YES;
+    return true;
+}
+int dm_sw2_status(void) {   // the order of PairingScreen.swift PairStatus
+    CBCentralManager *c = *g_central; if (!c) return 0;
+    switch (c.state) {
+        case CBManagerStatePoweredOn: break;
+        case CBManagerStateUnauthorized: return 3;
+        case CBManagerStatePoweredOff: case CBManagerStateUnsupported: return 2;
+        default: return 1;
+    }
+    for (id s in (*g_sessions).allValues) if (![[s valueForKey:@"live"] boolValue]) return 5;
+    return 4;
+}
+static s2_pad *pad_at(int i) { s2_pad *d = g_list(); while (d && i-- > 0) d = d->next; return d; }
+const char *dm_sw2_pad_name(int i) {
+    s2_pad *d = pad_at(i); if (!d) return NULL;
+    if (d->st.pro.have) return "Pro Controller 2";
+    return d->st.left.have && d->st.right.have ? "Joy-Con 2 pair" : d->st.left.have ? "Joy-Con 2 (left)" : "Joy-Con 2 (right)";
+}
+int dm_sw2_pad_pressed(int i) {
+    s2_pad *d = pad_at(i); uint64_t m; int32_t st[4];
+    if (!d || !s2_pad_input(&d->st, &m, st) || !(m & 0xFFFF)) return -1;
+    return __builtin_ctzll(m);
+}
+
+static UIAction *pair_action(void) {
+    return [UIAction actionWithTitle:@"Pair a Switch 2 controller" image:[UIImage systemImageNamed:@"dot.radiowaves.left.and.right"] identifier:nil handler:^(UIAction *a) { (void)a; dm_pairing_screen(); }];
+}
+// The game view starts the Bluetooth code again with empty lists. The connection made on the settings screen is put back, and each pad asks the game for a player.
+static id (*g_init)(id, SEL, CGRect);
+static id pad_view_init(id self, SEL cmd, CGRect r) {
+    CBCentralManager *central = *g_central; id delegate = *g_delegate; NSMutableDictionary *sessions = *g_sessions;
+    BOOL keep = g_on && !g_playing && central;
+    if (g_on) { setenv("DM_SW2", "1", 1); [NSUserDefaults.standardUserDefaults setObject:@"1" forKey:@"launcher.DM_SW2"]; }   // Play saved the settings screen's older choice
+    self = g_init(self, cmd, r);
+    g_playing = YES;
+    if (keep && *g_central != central) {
+        (*g_central).delegate = nil;   // the new one never scans
+        *g_central = central; *g_delegate = delegate; *g_sessions = sessions;
+        NSMutableSet *asked = [NSMutableSet new], *refused = [NSMutableSet new];   // a pair of Joy-Cons is two sessions on one pad
+        for (id s in sessions.allValues) {
+            s2_pad *p = ((s2_pad *(*)(id, SEL))objc_msgSend)(s, sel_registerName("pad")); if (!p) continue;
+            NSValue *v = [NSValue valueWithPointer:p];
+            if (![asked containsObject:v]) { [asked addObject:v]; if (!g_front->attach(p)) [refused addObject:v]; }
+            if ([refused containsObject:v]) ((void (*)(id, SEL, NSString *))objc_msgSend)(s, sel_registerName("fail:"), @"all players are taken");
+        }
+        SAY("%lu controllers kept from the settings screen\n", (unsigned long)(asked.count - refused.count));
+    }
+    UIButton *b = [self valueForKey:@"_menu"];
+    if ([b isKindOfClass:UIButton.class] && b.menu) b.menu = [UIMenu menuWithTitle:b.menu.title children:[@[pair_action()] arrayByAddingObjectsFromArray:b.menu.children]];
+    return self;
+}
+
+// A strip above the game's settings screen, in space taken from its safe area, so it covers nothing
+static void (*g_appear)(id, SEL, BOOL);
+static void view_will_appear(UIViewController *self, SEL cmd, BOOL animated) {
+    g_appear(self, cmd, animated);
+    static char done;
+    if (![NSStringFromClass(self.class) containsString:@"LauncherView"] || objc_getAssociatedObject(self, &done)) return;
+    objc_setAssociatedObject(self, &done, @YES, OBJC_ASSOCIATION_RETAIN);
+    UIEdgeInsets in = self.additionalSafeAreaInsets; in.top += 48; self.additionalSafeAreaInsets = in;
+    UIButtonConfiguration *c = UIButtonConfiguration.tintedButtonConfiguration;
+    c.cornerStyle = UIButtonConfigurationCornerStyleCapsule; c.buttonSize = UIButtonConfigurationSizeSmall; c.imagePadding = 6;
+    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:pair_action()];
+    b.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:b];
+    [NSLayoutConstraint activateConstraints:@[[b.centerXAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.centerXAnchor],
+                                              [b.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:-6]]];
+}
+
+__attribute__((constructor)) static void addon_start(void) {
+    Class pad = objc_getClass("DmGamepad"), central = objc_getClass("S2Central");
+    if (!pad || !find_symbols(central)) return;
+    Method m = class_getInstanceMethod(pad, @selector(initWithFrame:)), a = class_getInstanceMethod(UIViewController.class, @selector(viewWillAppear:));
+    if (!m || !a || !class_getInstanceVariable(pad, "_menu")) { SAY("the game view is not as expected: off\n"); return; }
+    g_init = (void *)method_getImplementation(m); class_replaceMethod(pad, @selector(initWithFrame:), (IMP)pad_view_init, method_getTypeEncoding(m));
+    g_appear = (void *)method_setImplementation(a, (IMP)view_will_appear);
+    SAY("ready\n");
+}
