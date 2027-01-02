@@ -38,7 +38,9 @@ static void feed(ClipBuffer *b, double from, double to) {
     for (int n = (int)(from * 30); n < (int)(to * 30); n++) @autoreleasepool { CMSampleBufferRef v = picture(n / 30.0), a = sound(n / 30.0); [b video:v]; [b audio:a]; CFRelease(v); CFRelease(a); usleep(15000); }
     spin(1);
 }
+static void boom(NSException *e) { end_test([NSString stringWithFormat:@"TEST FAILED: %@", e].UTF8String, 0); }
 static void run(void) {
+    NSSetUncaughtExceptionHandler(boom);
     DmGamepad *v = [[DmGamepad alloc] initWithFrame:CGRectMake(0, 0, 400, 800)]; CHECK([v menuNow].children.count == 2);
     ClipBuffer *b = [objc_getClass("ClipBuffer") new]; NSError *e = nil;
     NSURL *to = [NSURL fileURLWithPath:[@(getenv("SHOT_DIR")) stringByAppendingPathComponent:@"clip.mp4"]], *shrt = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"short.mp4"]];

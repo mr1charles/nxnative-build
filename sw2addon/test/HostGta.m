@@ -12,7 +12,9 @@ void *SDL_OpenJoystick(uint32_t i) { return i == 7 ? &g_up : NULL; }
 void SDL_CloseJoystick(void *j) { (void)j; }
 bool SDL_SetJoystickVirtualAxis(void *j, int a, int16_t v) { (void)j; g_axis[a] = v; return true; }
 bool SDL_SetJoystickVirtualButton(void *j, int b, bool v) { (void)j; g_btn[b] = v; return true; }
-#define CHECK(x) do { if (!(x)) { printf("TEST FAILED: %s (line %d)\n", #x, __LINE__); fflush(stdout); exit(1); } } while (0)
+static void end_test(const char *s, int line) { printf("%s (line %d)\n", s, line); fflush(stdout); FILE *f = fopen([@(getenv("SHOT_DIR")) stringByAppendingPathComponent:@"gta.txt"].UTF8String, "w"); if (f) { fprintf(f, "%s (line %d)\n", s, line); fclose(f); } sleep(1); exit(0); }   // also in a file: simctl can lose the last lines
+static void boom(NSException *e) { end_test([NSString stringWithFormat:@"TEST FAILED: %@", e].UTF8String, 0); }
+#define CHECK(x) do { if (!(x)) end_test("TEST FAILED: " #x, __LINE__); } while (0)
 static UIWindow *g_win;
 static void spin(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
 static void shot(NSString *name) {
@@ -22,6 +24,7 @@ static void shot(NSString *name) {
 }
 static UIButton *button(void) { for (UIView *v in g_win.subviews) if ([v isKindOfClass:UIButton.class]) return (UIButton *)v; return nil; }
 static void run(void) {
+    NSSetUncaughtExceptionHandler(boom);
     spin(2.5); CHECK(button() && !button().hidden); UIViewController *r = g_win.rootViewController; g_win.rootViewController = nil; g_win.rootViewController = r;   // what SDL does when the game's picture arrives
     CHECK(g_win.subviews.lastObject != button()); spin(1.5); CHECK(g_win.subviews.lastObject == button() && !button().hidden); shot(@"gta-button");
     CHECK(dm_sw2_status() == 0 && dm_sw2_pair() && dm_sw2_status() != 0);
@@ -33,7 +36,7 @@ static void run(void) {
     CHECK(g_btn[0] && g_btn[6] && g_btn[13] && !g_btn[1] && g_axis[5] == 32767 && g_axis[4] == -32768 && g_axis[1] < -30000 && abs(g_axis[0]) < 500 && g_axis[2] > 30000);
     spin(1.2); CHECK(button().hidden);
     extern void dm_pairing_screen(void); dm_pairing_screen(); shot(@"gta-pairing"); CHECK(g_win.rootViewController.presentedViewController);
-    printf("TEST PASSED\n"); fflush(stdout); exit(0);
+    end_test("TEST PASSED", __LINE__);
 }
 @interface Scene : UIResponder <UIWindowSceneDelegate>
 @end

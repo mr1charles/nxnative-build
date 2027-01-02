@@ -18,7 +18,7 @@
 - (instancetype)init { if ((self = [super init])) { _q = dispatch_queue_create("clips", DISPATCH_QUEUE_SERIAL); _parts = [NSMutableArray new]; _lens = [NSMutableArray new]; } return self; }
 - (double)seconds { __block double s = 0; dispatch_sync(_q, ^{ for (NSNumber *n in self->_lens) s += n.doubleValue; }); return s; }
 - (NSUInteger)bytes { __block NSUInteger b = 0; dispatch_sync(_q, ^{ for (NSData *d in self->_parts) b += d.length; }); return b; }
-- (void)drop { AVAssetWriter *w = _w; _w = nil; _v = _a = nil; w.delegate = nil; if (w.status == AVAssetWriterStatusWriting) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [w cancelWriting]; });   // it can wait for the encoder: never on the game's main thread
+- (void)drop { AVAssetWriter *w = _w; _w = nil; _v = _a = nil; /* the delegate stays: taking it away while it writes is an exception, and late pieces of an old writer are ignored */ if (w.status == AVAssetWriterStatusWriting) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [w cancelWriting]; });   // it can wait for the encoder: never on the game's main thread
     _head = nil; [_parts removeAllObjects]; [_lens removeAllObjects]; }
 - (void)reset { dispatch_sync(_q, ^{ [self drop]; }); }
 - (void)start:(CMSampleBufferRef)s {

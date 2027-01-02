@@ -52,7 +52,9 @@ static const dm_switch2_front g_s2front = {.read = game_read, .attach = game_att
 @end
 
 static UIWindow *g_win;
-#define CHECK(x) do { if (!(x)) { printf("TEST FAILED: %s (line %d)\n", #x, __LINE__); fflush(stdout); exit(1); } } while (0)
+static void end_test(const char *s, int line) { printf("%s (line %d)\n", s, line); fflush(stdout); FILE *f = fopen([@(getenv("SHOT_DIR")) stringByAppendingPathComponent:@"pairing.txt"].UTF8String, "w"); if (f) { fprintf(f, "%s (line %d)\n", s, line); fclose(f); } sleep(1); exit(0); }   // also in a file: simctl can lose the last lines
+static void boom(NSException *e) { end_test([NSString stringWithFormat:@"TEST FAILED: %@", e].UTF8String, 0); }
+#define CHECK(x) do { if (!(x)) end_test("TEST FAILED: " #x, __LINE__); } while (0)
 static void spin(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
 static void shot(NSString *name) {
     spin(1.5);
@@ -60,6 +62,7 @@ static void shot(NSString *name) {
     [[r PNGDataWithActions:^(UIGraphicsImageRendererContext *c) { (void)c; [g_win drawViewHierarchyInRect:g_win.bounds afterScreenUpdates:YES]; }] writeToFile:[NSString stringWithFormat:@"%s/%@.png", getenv("SHOT_DIR"), name] atomically:YES];
 }
 static void run(void) {
+    NSSetUncaughtExceptionHandler(boom);
     shot(@"addon-launcher");
     CHECK(g_win.rootViewController.additionalSafeAreaInsets.top == 48);
     CHECK(dm_sw2_status() == 0 && !dm_sw2_pad_name(0));
@@ -108,7 +111,7 @@ static void run(void) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"sw2.twoPlayers"]; dm_sw2_share(false); g_front.read(p); CHECK(g_joy && g_m == DM_BTN_A);
     __block int saves = 0; [NSNotificationCenter.defaultCenter addObserverForName:@"sw2.captureHeld" object:nil queue:nil usingBlock:^(NSNotification *x) { (void)x; saves++; }];
     p->st.right.r.buttons = S2_CAPTURE; spin(2); p->st.right.r.buttons = 0; CHECK(saves == 1);   // held once: one clip
-    printf("TEST PASSED\n"); fflush(stdout); exit(0);
+    end_test("TEST PASSED", __LINE__);
 }
 @interface Scene : UIResponder <UIWindowSceneDelegate>
 @end
