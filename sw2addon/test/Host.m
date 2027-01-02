@@ -3,7 +3,6 @@
 #include "pad_switch2_apple.m"
 #include "Addon.h"
 void dm_pairing_screen(void);
-void dm_log(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fputc('\n', stderr); }
 uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 uint32_t dm_player_npad(int p) { return (uint32_t)p; }
 uint32_t dm_joy_npad(int p, int s) { (void)s; return (uint32_t)p; }
@@ -11,7 +10,7 @@ void dm_joy_colors(int p, int s, const uint8_t c[9]) { (void)p; (void)s; (void)c
 void dm_joy_attach(int p, uint32_t s) { (void)p; (void)s; }
 void dm_joy_set(int p, int s, uint64_t b, int32_t x, int32_t y) { (void)p; (void)s; (void)b; (void)x; (void)y; }
 void dm_joy_mouse(int p, int s, int32_t x, int32_t y, uint32_t t) { (void)p; (void)s; (void)x; (void)y; (void)t; }
-int dm_joy_mouse_wanted(int p, int s) { (void)p; (void)s; return 0; }
+int dm_joy_mouse_wanted(void) { return 0; }
 void dm_motion_set_hid(int p, const float a[3], const float r[3], uint64_t t) { (void)p; (void)a; (void)r; (void)t; }
 void dm_motion_set_joy(int p, int s, const float a[3], const float r[3], uint64_t t) { (void)p; (void)s; (void)a; (void)r; (void)t; }
 void dm_motion_clear_hid(int p) { (void)p; }
