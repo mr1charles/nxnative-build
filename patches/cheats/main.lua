@@ -357,6 +357,7 @@ end
 
 function do_cheat(c)
   local name, rest = c:match("^(%S+) ?(.*)$")
+  log("cheats: " .. c)
   if name == "text" then return understand(rest) end
   local first, second = rest:match("^(%S*) ?(%S*)")
   if first == "on" and not undo[name] and name ~= "super_jump" and name ~= "boom" then notify("I can not do that") return end

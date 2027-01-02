@@ -525,19 +525,31 @@ void AskDone(uint32_t id, const char* answer, const char* why) {
 }
 
 using AskFn = void (*)(uint32_t, const char*, const char*, void (*)(uint32_t, const char*, const char*));
-AskFn AskModel() {
+void* AskLibrary() {
 #if defined(__APPLE__) && TARGET_OS_IPHONE
-  static const AskFn fn = [] {
+  static void* const library = []() -> void* {
     char exe[4096];
     uint32_t size = sizeof(exe);
-    if (_NSGetExecutablePath(exe, &size) != 0) return AskFn(nullptr);
+    if (_NSGetExecutablePath(exe, &size) != 0) return nullptr;
     void* lib = dlopen((std::filesystem::path(exe).parent_path() / "libgtavai.dylib").c_str(), RTLD_NOW);
     if (!lib) REXLOG_WARN("[native] assistant: no model library: {}", dlerror());
-    return lib ? AskFn(dlsym(lib, "gtav_ai_ask")) : AskFn(nullptr);
+    return lib;
   }();
-  return fn;
+  return library;
 #else
   return nullptr;
+#endif
+}
+AskFn AskModel() {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  if (void* lib = AskLibrary()) return AskFn(dlsym(lib, "gtav_ai_ask"));
+#endif
+  return nullptr;
+}
+void WarmModel() {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  if (void* lib = AskLibrary())
+    if (auto warm = reinterpret_cast<void (*)(const char*)>(dlsym(lib, "gtav_ai_warm"))) warm(kAskRules);
 #endif
 }
 
@@ -549,6 +561,7 @@ void Ask(const std::string& request) {
     g_ask_text = request;
   }
   g_ask_id = id;
+  REXLOG_INFO("[native] assistant asked: {}", request);
   SetNotice("Thinking...", 15.0);
   const AskFn model = AskModel();
   if (!model) return AskDone(id, nullptr, "no model");
@@ -567,7 +580,10 @@ void BuildAsk() {
                                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
   const float button = 90.0f * g_scale, gap = ImGui::GetStyle().ItemSpacing.x;
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 2 * (button + gap));
-  if (std::exchange(g_ask_focus, false)) ImGui::SetKeyboardFocusHere();
+  if (std::exchange(g_ask_focus, false)) {
+    ImGui::SetKeyboardFocusHere();
+    WarmModel();
+  }
   bool send = ImGui::InputTextWithHint("##ask", "Ask for anything, e.g. put me on a platform high up", g_ask_input,
                                        sizeof(g_ask_input), ImGuiInputTextFlags_EnterReturnsTrue);
   ImGui::SameLine();
@@ -598,4 +614,124 @@ void OpenCheats() {
 '''),
 ('  if (!g_open) g_cheats = false;\n','  if (!g_open) g_cheats = g_ask = false;\n'),
 ('#include <cmath>\n','#include <cmath>\n#include <cctype>\n#include <sstream>\n#include <thread>\n#include <utility>\n#ifdef __APPLE__\n#include <TargetConditionals.h>\n#include <dlfcn.h>\n#include <mach-o/dyld.h>\n#endif\n'),
+])
+
+# The log goes to the player's own computer: <app>/logserver.txt holds "address port path" (added when the ipa is packed, not
+# in this repository; without the file nothing is sent). New log bytes only, every 5 s, over the home network.
+SENDER=r'''
+#if defined(__APPLE__) || defined(__linux__)
+// One HTTP POST with time limits; true when the computer took it.
+bool PostLog(const std::string& host, int port, const std::string& path, const std::string& body) {
+  const int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return false;
+  sockaddr_in to{};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(uint16_t(port));
+  int flags = 0;
+#ifdef __APPLE__
+  int one = 1;
+  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#else
+  flags = MSG_NOSIGNAL;
+#endif
+  const timeval limit{5, 0};
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+  fcntl(fd, F_SETFL, O_NONBLOCK);  // connect has no time limit of its own on iOS
+  bool ok = inet_pton(AF_INET, host.c_str(), &to.sin_addr) == 1;
+  if (ok && connect(fd, reinterpret_cast<sockaddr*>(&to), sizeof(to)) != 0) {
+    pollfd p{fd, POLLOUT, 0};
+    int error = 0;
+    socklen_t size = sizeof(error);
+    ok = errno == EINPROGRESS && poll(&p, 1, 3000) == 1 && getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && !error;
+  }
+  fcntl(fd, F_SETFL, 0);
+  const std::string all = "POST " + path + " HTTP/1.0\r\nHost: " + host + "\r\nContent-Length: " + std::to_string(body.size()) +
+                          "\r\n\r\n" + body;
+  for (size_t at = 0; ok && at < all.size();) {
+    const auto n = send(fd, all.data() + at, all.size() - at, flags);
+    if (n <= 0) ok = false; else at += size_t(n);
+  }
+  char reply[13] = "";  // "HTTP/1.0 200"
+  ok = ok && recv(fd, reply, 12, MSG_WAITALL) == 12 && !std::strcmp(reply + 8, " 200");
+  close(fd);
+  return ok;
+}
+
+// Sends what the log has past the place noted in `mark`; false: nothing new or not taken.
+bool SendNewLog(const std::filesystem::path& log, const std::filesystem::path& mark, const std::string& host, int port,
+                const std::string& path) {
+  uint64_t sent = 0;
+  std::ifstream(mark) >> sent;
+  std::ifstream in(log, std::ios::binary | std::ios::ate);
+  if (!in) return false;
+  const uint64_t size = uint64_t(in.tellg());
+  if (size < sent) sent = 0;  // a new file (the old one was full)
+  if (size == sent) return false;
+  std::string body(size_t(std::min<uint64_t>(size - sent, 256 << 10)), 0);
+  in.seekg(std::streamoff(sent));
+  if (!in.read(body.data(), std::streamsize(body.size())) || !PostLog(host, port, path, body)) return false;
+  std::ofstream(mark, std::ios::trunc) << sent + body.size();
+  return true;
+}
+#endif
+
+void StartLogSender() {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  static std::atomic<bool> started{false};
+  if (started.exchange(true)) return;
+  char exe[4096];
+  uint32_t size = sizeof(exe);
+  if (_NSGetExecutablePath(exe, &size) != 0) return;
+  std::ifstream in(std::filesystem::path(exe).parent_path() / "logserver.txt");
+  std::string host, path;
+  int port = 0;
+  if (!(in >> host >> port >> path)) return;
+  std::thread([=] {
+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+    for (;;) {
+      while (SendNewLog(LogPath("gtav.log"), LogPath("sent.txt"), host, port, path)) {}
+      std::this_thread::sleep_for(std::chrono::seconds(5));
+    }
+  }).detach();
+#endif
+}
+
+'''
+edit('menu.cpp',[
+('void LoadSettings() {\n  InstallCheats();\n',SENDER+'void LoadSettings() {\n  InstallCheats();\n  StartLogSender();\n'),
+('#include <cctype>\n','#include <cctype>\n#include <cstring>\n#ifndef _WIN32\n#include <arpa/inet.h>\n#include <fcntl.h>\n#include <netinet/in.h>\n#include <poll.h>\n#include <pthread.h>\n#include <sys/socket.h>\n#include <sys/time.h>\n#include <unistd.h>\n#include <cerrno>\n#endif\n'),
+])
+# Cooler: without a limit the GPU was busy all the time for ~43 fps. 40 at most, the Xbox's 30 while iOS says the phone is warm.
+edit('../frame_limit.cpp',[
+('REXCVAR_DEFINE_BOOL(gtav_vehicle_30fps,','''REXCVAR_DEFINE_BOOL(gtav_cool, true, "GTAV",
+                    "iPhone: at most 40 fps, and 30 while the phone is warm (until it has been cool for a minute)");
+REXCVAR_DEFINE_BOOL(gtav_vehicle_30fps,'''),
+('  if (limit == 30) {\n','  if (const int cool = CoolLimit(); cool && (limit <= 0 || limit > cool)) limit = cool;\n  if (limit == 30) {\n'),
+('namespace gtav { void RadarZoomFrame(','''#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+extern "C" int gtav_ios_thermal_state();  // ios_setup.mm: 0 nominal .. 3 critical
+#endif
+// The highest frame rate for the phone's temperature (0: no limit), looked up once a second.
+static int CoolLimit() {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  if (!REXCVAR_GET(gtav_cool)) return 0;
+  static std::chrono::steady_clock::time_point checked, warm;
+  static int limit = 40;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - checked < std::chrono::seconds(1)) return limit;
+  checked = now;
+  const int state = gtav_ios_thermal_state();
+  if (state > 0) warm = now;
+  const int want = warm.time_since_epoch().count() && now - warm < std::chrono::seconds(60) ? 30 : 40;
+  if (want != limit) REXLOG_INFO("[native] heat: thermal state {}, at most {} fps now", state, want);
+  return limit = want;
+#else
+  return 0;
+#endif
+}
+
+namespace gtav { void RadarZoomFrame('''),
 ])
