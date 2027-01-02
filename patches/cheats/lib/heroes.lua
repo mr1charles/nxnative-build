@@ -1,5 +1,6 @@
 -- Heroes: powers for the player. hero_list.lua (heroes.txt) says who has which; here is what each power does.
 -- No wait() here: a power is a job, a function called every frame until it returns true.
+local M = require("moves")
 local H = {}
 local list = {}
 local function key_of(name) return (name:upper():gsub("[^A-Z0-9]", "")) end
@@ -23,6 +24,7 @@ H.list = list
 local function me() return N.PLAYER_PED_ID() end
 local function player() return N.PLAYER_ID() end
 local notify, spawn = function() end, function() end
+-- what the powers draw themselves; the hero's own shapes are in moves.lua
 function H.setup(n, s) notify, spawn = n, s end
 
 local hero, flying, rise_until, guard, landed_at, regen_at = nil, false, 0, false, nil, 0
@@ -61,19 +63,7 @@ local function sphere(x, y, z, r, c, alpha)
   N.DRAW_MARKER(28, x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, r, r, r, c[1], c[2], c[3], alpha, false, false, 2, false, nil, nil, false)
 end
 local function light(x, y, z, c, range) N.DRAW_LIGHT_WITH_RANGE(x, y, z, c[1], c[2], c[3], range, 6.0) end
-local function line(x0, y0, z0, x1, y1, z1, c) N.DRAW_LINE(x0, y0, z0, x1, y1, z1, c[1], c[2], c[3], 255) end
-local function beam(x0, y0, z0, x1, y1, z1, thick, c)
-  local dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
-  local n = math.max(2, math.min(36, math.floor(math.sqrt(dx * dx + dy * dy + dz * dz) / (thick * 1.3))))
-  for i = 1, n do sphere(x0 + dx * i / n, y0 + dy * i / n, z0 + dz * i / n, thick, c, 130) end
-  for i = 0, 5 do
-    local a = i * math.pi / 3
-    local ox, oz = math.cos(a) * thick * 0.4, math.sin(a) * thick * 0.4
-    line(x0 + ox, y0, z0 + oz, x1 + ox, y1, z1 + oz, i % 2 == 0 and {255, 255, 255} or c)
-  end
-  light(x0, y0, z0, c, 6.0)
-  light(x1, y1, z1, c, 10.0)
-end
+local function line(x0, y0, z0, x1, y1, z1, c, w) M.ribbon({x0, y0, z0}, {x1, y1, z1}, w or 0.03, w or 0.03, c, 230) end
 local function boom(x, y, z, kind, scale) N.ADD_EXPLOSION(x, y, z, kind or 0, scale or 1.0, true, false, 0.3) end
 
 -- f(entity, is_ped, x, y, z) for everyone and every vehicle nearer than `radius`, but not the player and the clones.
@@ -120,11 +110,11 @@ local function unfreeze(all)
     end
   end
 end
--- Something thrown where the camera looks: draw(x, y, z) each frame, touch(x, y, z) every 50 ms, land(x, y, z) at the end.
-local function throw(speed, range, spread, draw, land, touch)
-  local x, y, z = position()
+-- Something thrown where the camera looks: touch(x, y, z) every 50 ms, land(x, y, z) at the end.
+-- `n` is the number of the power: it leaves from the hand, mouth, eyes... of that move.
+local function throw(n, speed, range, spread, size, c, land, touch, extra)
+  local x, y, z = M.muzzle(n)
   local tx, ty, tz = aim(range)
-  z = z + 0.6
   tx, ty, tz = tx + (math.random() - 0.5) * spread, ty + (math.random() - 0.5) * spread, tz + (math.random() - 0.5) * spread * 0.5
   local dx, dy, dz = tx - x, ty - y, tz - z
   local d = math.max(0.1, math.sqrt(dx * dx + dy * dy + dz * dz))
@@ -132,7 +122,9 @@ local function throw(speed, range, spread, draw, land, touch)
   job(function(t)
     local s = math.min(1.0, (t / 1000 * speed + 1.5) / d)
     local px, py, pz = x + dx * s, y + dy * s, z + dz * s
-    draw(px, py, pz)
+    M.shot(n, t, px, py, pz, dx / d, dy / d, dz / d, size, c)
+    light(px, py, pz, c, 4.0 + size * 10)
+    if extra then extra(px, py, pz) end
     if touch and t - touched >= 50 then touched = t touch(px, py, pz, dx / d, dy / d) end
     if s >= 1.0 then
       if land then land(px, py, pz) end
@@ -169,12 +161,13 @@ local kinds = {
     N.CLEAR_PED_TASKS(p)
     N.TASK_SKY_DIVE(p)
   end},
-  beam = {300, function(c)
+  beam = {300, function(c, _, n)
     local last = -100
     job(function(t)
       local x, y, z = position()
       local tx, ty, tz, hit = aim(120.0)
-      beam(x, y, z + 0.65, tx, ty, tz, 0.12, c)
+      local mx, my, mz = M.muzzle(n)
+      M.beam(n, t, mx, my, mz, tx, ty, tz, 0.12, c)
       if t - last >= 100 then
         last = t
         near(tx, ty, tz, 2.5, function(e, is_ped)
@@ -188,17 +181,17 @@ local kinds = {
       end
     end)
   end},
-  blast = {2200, function(c)
+  blast = {2200, function(c, _, n)
     local last = 0
     job(function(t)
       local x, y, z = position()
       if t < 600 then  -- charging
-        sphere(x, y, z + 0.3, 0.2 + t / 600, c, 140)
         light(x, y, z, c, 12.0)
         return
       end
       local tx, ty, tz = aim(70.0)
-      beam(x, y, z + 0.5, tx, ty, tz, 0.9, c)
+      local mx, my, mz = M.muzzle(n)
+      M.beam(n, t - 600, mx, my, mz, tx, ty, tz, 0.6, c)
       if t - last >= 250 then
         last = t
         boom(tx, ty, tz, 4, 1.0)
@@ -207,17 +200,17 @@ local kinds = {
       return t > 1900
     end)
   end},
-  ball = {500, function(c)
-    throw(55.0, 120.0, 0.0, function(x, y, z) sphere(x, y, z, 0.55, c, 190) light(x, y, z, c, 12.0) end,
+  ball = {500, function(c, _, n)
+    throw(n, 55.0, 120.0, 0.0, 1.0, c,
       function(x, y, z) boom(x, y, z, 4, 1.0) shove(x, y, z, 7.0, 25.0, 8.0) end)
   end},
-  volley = {900, function(c)
+  volley = {900, function(c, _, n)
     for i = 0, 9 do
       local thrown = false
       job(function(t)
         if not thrown and t >= i * 70 then
           thrown = true
-          throw(80.0, 90.0, 5.0, function(x, y, z) sphere(x, y, z, 0.18, c, 220) end, function(x, y, z)
+          throw(n, 80.0, 90.0, 5.0, 0.45, c, function(x, y, z)
             if i % 3 == 0 then boom(x, y, z, 0, 0.3) end
             near(x, y, z, 2.5, function(e, is_ped) push(e, is_ped, 0.0, 0.0, 4.0, 60) end)
           end)
@@ -226,12 +219,13 @@ local kinds = {
       end)
     end
   end},
-  nova = {3000, function(c)
+  nova = {3000, function(c, _, n)
     local x, y, z = position()
     local ring = 0
     job(function(t)
       local r = math.min(16.0, t / 40)
-      sphere(x, y, z, r, c, 70)
+      sphere(x, y, z, r, c, 50)
+      M.ring(n, t, x, y, z, r, 1.6, c)
       light(x, y, z, c, r + 5.0)
       if t >= ring * 200 and ring < 3 then
         ring = ring + 1
@@ -244,18 +238,19 @@ local kinds = {
       return t > 800
     end)
   end},
-  wave = {800, function(c)
+  wave = {800, function(c, _, n)
     local x, y, z = position()
     shove(x, y, z, 20.0, 45.0, 14.0, 20)
     N.SHAKE_GAMEPLAY_CAM("SMALL_EXPLOSION_SHAKE", 0.3)
-    job(function(t) sphere(x, y, z, 1.0 + t / 20, c, 60) return t > 400 end)
+    job(function(t) sphere(x, y, z, 1.0 + t / 20, c, 40) M.ring(n, t, x, y, z, 1.0 + t / 20, 1.1, c) return t > 400 end)
   end},
-  pull = {800, function(c)
+  pull = {800, function(c, _, n)
     local x, y, z = position()
-    near(x, y, z, 35.0, function(_, _, ex, ey, ez) job(function(t) line(x, y, z + 0.5, ex, ey, ez, c) return t > 300 end) end)
+    local mx, my, mz = M.muzzle(n)
+    near(x, y, z, 35.0, function(_, _, ex, ey, ez) job(function(t) line(mx, my, mz, ex, ey, ez, c) return t > 300 end) end)
     shove(x, y, z, 35.0, -28.0, 5.0)
   end},
-  slam = {1500, function(c)
+  slam = {1500, function(c, _, n)
     stop_flying()
     N.SET_ENTITY_VELOCITY(me(), 0.0, 0.0, 14.0)
     job(function(t)
@@ -269,19 +264,19 @@ local kinds = {
         boom(x + math.cos(a) * 5.0, y + math.sin(a) * 5.0, z, 0, 1.0)
       end
       shove(x, y, z, 14.0, 25.0, 15.0, 150)
-      job(function(s) sphere(x, y, z, 1.0 + s / 30, c, 70) return s > 350 end)
+      job(function(s) M.ring(n, s, x, y, z - 0.6, 1.0 + s / 30, 1.3, c) return s > 450 end)
       return true
     end)
   end},
-  dash = {600, function(c)
+  dash = {600, function(c, _, n)
     local fx, fy, fz = camera()
     if not flying then fz = math.max(0.0, math.min(fz, 0.3)) end
     local last = -100
     job(function(t)
       local x, y, z = position()
       N.SET_ENTITY_VELOCITY(me(), fx * 50.0, fy * 50.0, fz * 50.0)
-      sphere(x, y, z, 1.0, c, 90)
-      line(x, y, z, x - fx * 8.0, y - fy * 8.0, z - fz * 8.0, c)
+      M.shot(n, t, x + fx * 0.6, y + fy * 0.6, z + 0.2, fx, fy, fz, 0.9, c)
+      for i = -1, 1 do line(x, y, z + i * 0.45, x - fx * (8.0 - i * i * 3), y - fy * (8.0 - i * i * 3), z + i * 0.45 - fz * 8.0, c, 0.08) end
       light(x, y, z, c, 10.0)
       if t - last >= 80 then
         last = t
@@ -290,19 +285,21 @@ local kinds = {
       return t > 550
     end)
   end},
-  blink = {500, function(c)
+  blink = {500, function(c, _, n)
     local x, y, z = position()
     local fx, fy = camera()
     local tx, ty, tz, hit = aim(60.0)
     if hit then tx, ty = tx - fx * 1.0, ty - fy * 1.0 end
     N.SET_ENTITY_COORDS_NO_OFFSET(me(), tx, ty, tz + 1.0, false, false, false)
     job(function(t)
-      sphere(x, y, z, 1.2 - t / 400, c, 150)
+      sphere(x, y, z, 1.2 - t / 400, c, 110)
+      M.ring(n, t, x, y, z, 0.3 + t / 400, 0.5, c, 5)
+      M.ring(n, t, tx, ty, tz, 1.3 - t / 400, 0.5, c, 5)
       light(tx, ty, tz, c, 8.0)
       return t > 400
     end)
   end},
-  bolt = {700, function(c)
+  bolt = {700, function(c, _, n)
     local tx, ty, tz = aim(120.0)
     N.FORCE_LIGHTNING_FLASH()
     boom(tx, ty, tz, 4, 1.0)
@@ -311,19 +308,20 @@ local kinds = {
       local x, y, z = tx, ty, tz
       for i = 1, 10 do  -- a new jagged line every frame
         local nx, ny, nz = tx + (math.random() - 0.5) * 5.0, ty + (math.random() - 0.5) * 5.0, tz + i * 6.0
-        line(x, y, z, nx, ny, nz, c)
+        line(x, y, z, nx, ny, nz, c, 0.14)
         line(x + 0.1, y, z, nx + 0.1, ny, nz, {255, 255, 255})
         x, y, z = nx, ny, nz
       end
+      M.ring(n, t, tx, ty, tz, 1.0 + t / 60, 0.8, c, 5)
       light(tx, ty, tz + 1.0, c, 25.0)
       return t > 400
     end)
   end},
-  ice = {1000, function(c)
+  ice = {1000, function(c, _, n)
     freeze(18.0, 6000)
     local x, y, z = position()
     job(function(t)
-      if t < 400 then sphere(x, y, z, t / 22 + 0.5, c, 60) end
+      if t < 500 then M.ring(n, t, x, y, z - 0.4, t / 28 + 0.5, 1.4, c, 10) end
       for e in pairs(frozen) do
         if Nb.DOES_ENTITY_EXIST(e) then
           local ex, ey, ez = Nv.GET_ENTITY_COORDS(e, true)
@@ -333,31 +331,31 @@ local kinds = {
       return t > 6000
     end)
   end},
-  fire = {900, function(c)
+  fire = {900, function(c, _, n)
     local x, y, z = position()
     local fx, fy = camera()
     for i = 1, 4 do N.ADD_EXPLOSION(x + fx * i * 4.0, y + fy * i * 4.0, z, 3, 1.0, true, false, 0.0) end
     near(x + fx * 9.0, y + fy * 9.0, z, 10.0, function(e, is_ped) if is_ped then N.START_ENTITY_FIRE(e) end end)
     job(function(t)
       local s = t / 500 * 16.0
-      sphere(x + fx * s, y + fy * s, z + 0.3, 1.0 + s / 10, c, 130)
+      for i = 0, 2 do M.shot(n, t + i * 90, x + fx * s * (1 - i * 0.25), y + fy * s * (1 - i * 0.25), z + 0.3, fx, fy, 0.0, 1.4 + s / 8, c) end
       return t > 500
     end)
   end},
-  heal = {1000, function(c)
+  heal = {1000, function(c, _, n)
     local p = me()
     N.SET_ENTITY_HEALTH(p, N.GET_ENTITY_MAX_HEALTH(p))
     N.SET_PED_ARMOUR(p, 100)
-    job(function(t) local x, y, z = position() sphere(x, y, z, 1.3, c, 60) light(x, y, z, c, 6.0) return t > 900 end)
+    job(function(t) local x, y, z = position() M.ring(n, t, x, y, z - 0.8 + t / 500, 0.9, 0.5, c, 5) light(x, y, z, c, 6.0) return t > 900 end)
   end},
   slow = {1000, function()
     N.SET_TIME_SCALE(0.35)
     after("slow", 6000, function() N.SET_TIME_SCALE(1.0) end)
   end},
-  freeze = {1000, function(c)
+  freeze = {1000, function(c, _, n)
     freeze(70.0, 5000)
     local x, y, z = position()
-    job(function(t) sphere(x, y, z, 1.0 + t / 15, c, 50) return t > 500 end)
+    job(function(t) sphere(x, y, z, 1.0 + t / 15, c, 40) M.ring(n, t, x, y, z, 1.0 + t / 15, 1.5, c) return t > 500 end)
   end},
   clones = {1500, function()
     local p = me()
@@ -408,14 +406,14 @@ local kinds = {
       return t > 2000
     end)
   end},
-  rush = {900, function(c)
+  rush = {900, function(c, _, n)
     local last = -100
     job(function(t)
       local x, y, z = position()
       local fx, fy, _, rx, ry = camera()
       for _ = 1, 4 do
         local side, up, far = (math.random() - 0.5) * 2.0, math.random() * 1.2 - 0.2, 1.0 + math.random() * 2.0
-        sphere(x + fx * far + rx * side, y + fy * far + ry * side, z + up, 0.16, c, 200)
+        M.shot(n, t, x + fx * far + rx * side, y + fy * far + ry * side, z + up, fx, fy, 0.0, 0.55, c)
       end
       if t - last >= 120 then
         last = t
@@ -426,19 +424,21 @@ local kinds = {
       return t > 1000
     end)
   end},
-  slash = {500, function(c)
+  slash = {500, function(c, _, n)
     local _, _, _, rx, ry = camera()
-    throw(60.0, 70.0, 0.0, function(x, y, z)
-      for i = -6, 6 do  -- a crescent
-        local s, n = i * 0.4, (i + 1) * 0.4
-        line(x + rx * s, y + ry * s, z + 1.2 - s * s * 0.3, x + rx * n, y + ry * n, z + 1.2 - n * n * 0.3, c)
-        sphere(x + rx * s, y + ry * s, z + 1.2 - s * s * 0.3, 0.14, c, 200)
+    local white = {255, 255, 255}
+    throw(n, 60.0, 70.0, 0.0, 0.7, c, function(x, y, z) boom(x, y, z, 0, 0.5) end,
+    function(x, y, z, dx, dy) near(x, y, z, 3.5, function(e, is_ped) push(e, is_ped, dx * 20.0, dy * 20.0, 6.0, 120) end) end,
+    function(x, y, z)
+      for i = -6, 6 do  -- a crescent, thin at its ends
+        local a, b = i * 0.4, (i + 1) * 0.4
+        local p, q = {x + rx * a, y + ry * a, z + 1.2 - a * a * 0.3}, {x + rx * b, y + ry * b, z + 1.2 - b * b * 0.3}
+        M.ribbon(p, q, 0.28 - math.abs(i) * 0.04, 0.28 - math.min(6, math.abs(i + 1)) * 0.04, c, 190)
+        M.ribbon(p, q, 0.05, 0.05, white, 240)
       end
-      light(x, y, z, c, 8.0)
-    end, function(x, y, z) boom(x, y, z, 0, 0.5) end,
-    function(x, y, z, dx, dy) near(x, y, z, 3.5, function(e, is_ped) push(e, is_ped, dx * 20.0, dy * 20.0, 6.0, 120) end) end)
+    end)
   end},
-  meteor = {5000, function(c)
+  meteor = {5000, function(c, _, n)
     local tx, ty, tz = aim(120.0)
     for i = 0, 7 do
       local ox, oy = (math.random() - 0.5) * 30.0, (math.random() - 0.5) * 30.0
@@ -448,7 +448,8 @@ local kinds = {
         local s = (t - i * 300) / 900
         if s < 0 then return end
         if s < 1 then
-          sphere(tx + ox, ty + oy, tz + (1 - s) * 70.0, r, c, 200)
+          sphere(tx + ox, ty + oy, tz + (1 - s) * 70.0, r, c, 170)
+          M.shot(n, t, tx + ox, ty + oy, tz + (1 - s) * 70.0, 0.0, 0.0, -1.0, r * 2, c)
           light(tx + ox, ty + oy, tz + (1 - s) * 70.0, c, 20.0)
           return
         end
@@ -458,13 +459,14 @@ local kinds = {
       end)
     end
   end},
-  grapple = {500, function(c)
+  grapple = {500, function(c, _, n)
     local tx, ty, tz = aim(110.0)
     wheel_in(tx, ty, tz)
     job(function(t)
       local x, y, z = position()
-      line(x, y, z + 0.8, tx, ty, tz, c)
-      line(x + 0.04, y, z + 0.8, tx, ty, tz, c)
+      local mx, my, mz = M.muzzle(n)
+      line(mx, my, mz, tx, ty, tz, c, 0.025)
+      M.shot(n, t, tx, ty, tz, (tx - mx) / 100, (ty - my) / 100, (tz - mz) / 100, 0.6, c)
       return t > 2500 or (tx - x) ^ 2 + (ty - y) ^ 2 + (tz - z) ^ 2 < 16.0
     end)
   end},
@@ -474,22 +476,25 @@ local kinds = {
     shove(x, y, z, 8.0, 20.0, 8.0)
     N.SHAKE_GAMEPLAY_CAM("SMALL_EXPLOSION_SHAKE", 0.3)
   end},
-  shield = {1000, function(c)
+  shield = {1000, function(c, _, n)
     hero.shield_until = game.time() + 10000
     job(function(t)
       local x, y, z = position()
-      sphere(x, y, z, 1.5, c, 55)
+      local fx, fy = camera()
+      sphere(x, y, z, 1.5, c, 35)
+      M.shot(n, t, x + fx * 1.2, y + fy * 1.2, z + 0.3, fx, fy, 0.0, 1.5, c)
       return t > 10000
     end)
   end},
   gun = {300, function(_, name) N.GIVE_WEAPON_TO_PED(me(), joaat("WEAPON_" .. name), 9999, false, true) end},
-  tornado = {3000, function(c)
+  tornado = {3000, function(c, _, n)
     local tx, ty, tz = aim(50.0)
     local last = -100
     job(function(t)
       for i = 0, 15 do
         local a, h = t / 90 + i * 0.9, i * 0.9
-        sphere(tx + math.cos(a) * (0.8 + h * 0.3), ty + math.sin(a) * (0.8 + h * 0.3), tz + h, 0.35, c, 140)
+        sphere(tx + math.cos(a) * (0.8 + h * 0.3), ty + math.sin(a) * (0.8 + h * 0.3), tz + h, 0.3, c, 110)
+        if i % 3 == 0 then M.shot(n, t + i * 70, tx + math.cos(a + 2) * (1.0 + h * 0.3), ty + math.sin(a + 2) * (1.0 + h * 0.3), tz + h, -math.sin(a), math.cos(a), 0.2, 1.0, c) end
       end
       if t - last >= 100 then
         last = t
@@ -504,22 +509,24 @@ local kinds = {
     end)
   end},
   car = {2000, function(_, name) spawn(name) end},
-  drain = {900, function(c)
+  drain = {900, function(c, _, n)
     local x, y, z = position()
+    local mx, my, mz = M.muzzle(n)
     near(x, y, z, 12.0, function(e, is_ped, ex, ey, ez)
       if not is_ped then return end
       push(e, true, 0.0, 0.0, 1.0, 120)
-      job(function(t) line(x, y, z + 0.5, ex, ey, ez, c) return t > 500 end)
+      job(function(t) line(mx, my, mz, ex, ey, ez, c, 0.06) return t > 500 end)
     end)
     local p = me()
     N.SET_ENTITY_HEALTH(p, N.GET_ENTITY_MAX_HEALTH(p))
   end},
-  crush = {1200, function(c)
+  crush = {1200, function(c, _, n)
     local tx, ty, tz = aim(60.0)
     near(tx, ty, tz, 12.0, function(e, is_ped) push(e, is_ped, 0.0, 0.0, 14.0) end)
     local down = false
     job(function(t)
-      sphere(tx, ty, tz, 12.0 - t / 100, c, 60)
+      sphere(tx, ty, tz, 12.0 - t / 100, c, 35)
+      M.ring(n, t, tx, ty, tz, math.max(1.0, 11.0 - t / 80), 1.8, c, 6)
       if t < 700 then return end
       if not down then
         down = true
@@ -535,6 +542,9 @@ H.kinds = kinds
 function H.off()
   if not hero then return end
   stop_flying()
+  M.stop()
+  M.land()
+  M.drop()
   for _, l in pairs(later) do l.f() end
   unfreeze(true)
   jobs, later, ready = {}, {}, {}
@@ -552,6 +562,7 @@ function H.set(name)
   H.off()
   hero = list[name]
   hero.rage_until, hero.shield_until = 0, 0
+  M.pick(name)
   local labels = {}
   for _, p in ipairs(hero.powers) do labels[#labels + 1] = p.label end
   notify("You are " .. hero.name .. ": " .. table.concat(labels, ", "))
@@ -561,8 +572,19 @@ function H.use(name, number)
   local power, t = hero and hero.powers[tonumber(number) or 0], game.time()
   if not power or t < (ready[power] or 0) or Nb.IS_ENTITY_DEAD(me()) then return end
   if Nb.IS_PED_IN_ANY_VEHICLE(me(), false) then notify("Get out of the vehicle first") return end
-  ready[power] = t + kinds[power.kind][1]
-  kinds[power.kind][2](power.color, power.arg)
+  number = tonumber(number)
+  local cool, go = kinds[power.kind][1], kinds[power.kind][2]
+  ready[power] = t + cool
+  if power.kind == "fly" and flying then go() return end  -- landing has no pose
+  local _, _, _, _, _, yaw = camera()
+  local hit = M.start(number, power.kind, yaw, flying)
+  if power.kind == "blast" then hit = 0 end  -- it charges by itself
+  ready[power] = t + cool + hit
+  job(function(s)  -- the power goes off when the move gets there
+    if s < hit then return end
+    go(power.color, power.arg, number)
+    return true
+  end)
 end
 
 local function control(c) return Nb.IS_CONTROL_PRESSED(0, c) or Nb.IS_DISABLED_CONTROL_PRESSED(0, c) end
@@ -627,10 +649,11 @@ end
 function H.update()
   if not hero then return end
   local p, t = me(), game.time()
-  if Nb.IS_ENTITY_DEAD(p) then stop_flying() jobs = {} return end
+  if Nb.IS_ENTITY_DEAD(p) then stop_flying() M.stop() jobs = {} return end
   if flying and Nb.IS_PED_IN_ANY_VEHICLE(p, false) then stop_flying() end
   passive(p, t)
   if flying then fly(p) end
+  M.update(flying)
   local now = jobs
   jobs = {}  -- a job may start others
   for _, j in ipairs(now) do if not j.f(t - j.t0) then jobs[#jobs + 1] = j end end

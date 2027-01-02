@@ -789,15 +789,19 @@ REXCVAR_DEFINE_DOUBLE(gtav_native_render_scale,''')])
 
 # Heroes: cheats/heroes.txt lists them (group;Name/other names;colour;passive powers;4 x Label=power); lib/heroes.lua does the
 # powers. Here: the page to pick one, finding one in a request to the assistant, and four buttons while one is on.
-heroes=(here/'heroes.txt').read_text(); hero_lua=(here/'lib/heroes.lua').read_text(); assert ')MOD"' not in heroes+hero_lua and ']==]' not in heroes
+heroes=(here/'heroes.txt').read_text(); hero_lua=(here/'lib/heroes.lua').read_text()
+# moves.lua: body clips, hands and effects of every power; move_list.lua is made by mkmoves.py from the research
+moves=(here/'lib/moves.lua').read_text(); move_list=(here/'lib/move_list.lua').read_text(); assert ')MOD"' not in heroes+hero_lua+moves+move_list and ']==]' not in heroes
 edit('menu.h',[('void OpenAsk(); ','''// The hero's power buttons (touch_controls.cpp): power 0..3; the label is null while no hero is on.
 const char* PowerLabel(int power);
 void UsePower(int power);
 void OpenAsk(); ''')])
 edit('menu.cpp',[
-('const char kCheatsChaos[] = ','const char kHeroes[] = R"MOD('+heroes+')MOD";\nconst char kHeroesLua[] = R"MOD('+hero_lua+')MOD";\nconst char kCheatsChaos[] = '),
+('const char kCheatsChaos[] = ','const char kHeroes[] = R"MOD('+heroes+')MOD";\nconst char kHeroesLua[] = R"MOD('+hero_lua+')MOD";\nconst char kMoves[] = R"MOD('+moves+')MOD";\nconst char kMoveList[] = R"MOD('+move_list+')MOD";\nconst char kCheatsChaos[] = '),
 ('std::pair{"lib/chaos_effects.lua", std::string(kCheatsChaos)}}) {\n','''std::pair{"lib/chaos_effects.lua", std::string(kCheatsChaos)},
                                    std::pair{"lib/heroes.lua", std::string(kHeroesLua)},
+                                   std::pair{"lib/moves.lua", std::string(kMoves)},
+                                   std::pair{"lib/move_list.lua", std::string(kMoveList)},
                                    std::pair{"lib/hero_list.lua", "return [==[" + std::string(kHeroes) + "]==]\\n"}}) {
 '''),
 ('''// The names are ours (no quotes in them): they go into a line of Lua as they are.
