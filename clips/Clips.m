@@ -194,6 +194,7 @@ static id pad_init(id self, SEL cmd, CGRect r) {
     [n addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { (void)x; if (g_want) start(); }];
     [n addObserverForName:@"sw2.captureHeld" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { (void)x; clips_save(); }];   // the pairing add-on: Capture held on a Switch 2 controller
     [NSTimer scheduledTimerWithTimeInterval:2 repeats:NO block:^(NSTimer *t) { (void)t; show(); if ([NSUserDefaults.standardUserDefaults boolForKey:@"clips.on"]) want(YES); }];   // the game view has its size by then
+    return self;
 }
 __attribute__((constructor)) static void clips_start(void) {
     Class pad = objc_getClass("DmGamepad"); Method m = pad ? class_getInstanceMethod(pad, @selector(initWithFrame:)) : NULL;
