@@ -11,16 +11,42 @@ local function I(v) return math.max(0, math.min(255, math.floor(v))) end
 local WHITE = {255, 255, 255}
 
 -- ---- drawing: everything is spheres, flat ribbons and lights, made new every frame ----
-local function sphere(x, y, z, r, c, alpha)
+local blobs = 0  -- soft balls left this frame
+local function ball(x, y, z, r, c, alpha)
   N.DRAW_MARKER(28, F(x), F(y), F(z), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, F(r), F(r), F(r), I(c[1]), I(c[2]), I(c[3]), I(alpha), false, false, 2, false, nil, nil, false)
+end
+-- One ball of the game is a flat disc of one colour: three in one another fade out to the edge.
+local function sphere(x, y, z, r, c, alpha)
+  if r < 0.14 or blobs <= 0 then return ball(x, y, z, r, c, r < 0.14 and alpha or alpha * 0.5) end
+  if r > 0.7 then return ball(x, y, z, r, c, alpha * 0.2) end  -- layers that big look like a target
+  blobs = blobs - 1
+  ball(x, y, z, r, c, alpha * 0.16)
+  ball(x, y, z, r * 0.68, c, alpha * 0.28)
+  ball(x, y, z, r * 0.38, c, alpha * 0.55)
 end
 local function light(x, y, z, c, range) N.DRAW_LIGHT_WITH_RANGE(F(x), F(y), F(z), I(c[1]), I(c[2]), I(c[3]), F(range), 6.0) end
 local room = 0  -- triangles left this frame: a phone stays cool
-local function tri(a, b, c, k, alpha)  -- seen from both sides
-  if room <= 0 then return end
+local eye = {0.0, 0.0, 0.0}  -- the camera, once a frame
+local CAM = native.exists("GET_FINAL_RENDERED_CAM_COORD") and "GET_FINAL_RENDERED_CAM_COORD" or "GET_GAMEPLAY_CAM_COORD"
+local function near_eye(p) return (p[1] - eye[1]) ^ 2 + (p[2] - eye[2]) ^ 2 + (p[3] - eye[3]) ^ 2 < 1.4 end  -- would fill the screen
+-- This game's DRAW_POLY draws the third corner at the height of the second, and only the side where the corners run
+-- counter-clockwise. So: cut each triangle level with its middle corner, and turn both halves to the camera.
+local function poly(a, b, c, k, alpha)
+  N.DRAW_POLY(F(a[1]), F(a[2]), F(a[3]), F(b[1]), F(b[2]), F(b[3]), F(c[1]), F(c[2]), F(b[3]), I(k[1]), I(k[2]), I(k[3]), I(alpha))
+end
+local function tri(a, b, c, k, alpha)
+  if room <= 0 or near_eye(a) or near_eye(b) or near_eye(c) then return end
   room = room - 1
-  N.DRAW_POLY(F(a[1]), F(a[2]), F(a[3]), F(b[1]), F(b[2]), F(b[3]), F(c[1]), F(c[2]), F(c[3]), I(k[1]), I(k[2]), I(k[3]), I(alpha))
-  N.DRAW_POLY(F(a[1]), F(a[2]), F(a[3]), F(c[1]), F(c[2]), F(c[3]), F(b[1]), F(b[2]), F(b[3]), I(k[1]), I(k[2]), I(k[3]), I(alpha))
+  if a[3] < b[3] then a, b = b, a end
+  if b[3] < c[3] then b, c = c, b end
+  if a[3] < b[3] then a, b = b, a end  -- a is the highest, c the lowest
+  local ux, uy, uz, vx, vy, vz = b[1] - a[1], b[2] - a[2], b[3] - a[3], c[1] - a[1], c[2] - a[2], c[3] - a[3]
+  local s = vz < -1e-4 and uz / vz or 1.0
+  local m = {a[1] + vx * s, a[2] + vy * s, b[3]}
+  local left = (uy * vz - uz * vy) * (eye[1] - a[1]) + (uz * vx - ux * vz) * (eye[2] - a[2]) + (ux * vy - uy * vx) * (eye[3] - a[3]) > 0
+  if not left then b, m = m, b end
+  if s > 0.002 then poly(a, b, m, k, alpha) end
+  if s < 0.998 then poly(c, m, b, k, alpha) end
 end
 local function unit(x, y, z)
   local d = math.sqrt(x * x + y * y + z * z)
@@ -28,7 +54,6 @@ local function unit(x, y, z)
   return x / d, y / d, z / d
 end
 local function cross(ax, ay, az, bx, by, bz) return ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx end
-local eye = {0.0, 0.0, 0.0}  -- the camera, once a frame
 -- A strip from a to b that always faces the camera; w0 and w1 are its widths at the ends.
 local function ribbon(a, b, w0, w1, c, alpha)
   local sx, sy, sz = unit(cross(b[1] - a[1], b[2] - a[2], b[3] - a[3], eye[1] - a[1], eye[2] - a[2], eye[3] - a[3]))
@@ -53,12 +78,16 @@ local function frame(x, y, z, dx, dy, dz, size)
 end
 local function dot(p, r, c, alpha) sphere(p[1], p[2], p[3], r, c, alpha) end
 local function loop(P, n, r, w, c, alpha, turn, flat)  -- a circle: flat on the ground, or facing ahead
-  local last
+  local o, e = P(0, 0, 0), P(1, 0, 0)
+  w = w / math.max(1e-3, math.sqrt((e[1] - o[1]) ^ 2 + (e[2] - o[2]) ^ 2 + (e[3] - o[3]) ^ 2))
+  local p, q
   for i = 0, n do
     local a = i * math.pi * 2 / n + (turn or 0)
-    local p = flat and P(math.cos(a) * r, math.sin(a) * r, 0) or P(math.cos(a) * r, 0, math.sin(a) * r)
-    if last then ribbon(last, p, w, w, c, alpha) end
-    last = p
+    local x, y = math.cos(a), math.sin(a)
+    local p1 = flat and P(x * (r + w), y * (r + w), 0) or P(x * (r + w), 0, y * (r + w))
+    local q1 = flat and P(x * (r - w), y * (r - w), 0) or P(x * (r - w), 0, y * (r - w))
+    if p then tri(p, q, p1, c, alpha) tri(q, q1, p1, c, alpha) end
+    p, q = p1, q1
   end
 end
 local function star(P, n, r, w, c, alpha, turn)  -- a polygon with its corners joined two steps apart
@@ -89,11 +118,16 @@ function shapes.orb(P, s, c, c2, t)
   dot(P(0, 0, 0), s * (0.5 + 0.04 * math.sin(t / 30)), c, 120)
   dot(P(0, 0, 0), s * 0.28, c2, 230)
 end
-function shapes.ring(P, s, c, c2, t, flat) loop(P, 14, 0.5, s * 0.03, c, 200, t / 300, flat) loop(P, 14, 0.42, s * 0.012, c2, 200, 0, flat) end
+function shapes.ring(P, s, c, c2, t, flat) loop(P, 20, 0.5, s * 0.02, c, 190, t / 300, flat) loop(P, 16, 0.42, s * 0.012, c2, 200, 0, flat) end
 function shapes.spiral(P, s, c, c2, t)
-  for i = 0, 11 do
-    local a = t / 60 + i * 0.9
-    dot(P(math.cos(a) * 0.4, i / 12 - 0.5, math.sin(a) * 0.4), s * 0.09, i % 2 == 0 and c or c2, 210)
+  for k = 0, 1 do  -- two threads around each other
+    local last
+    for i = 0, 9 do
+      local a = t / 90 + i * 0.75 + k * math.pi
+      local p = P(math.cos(a) * 0.36, i / 9 - 0.5, math.sin(a) * 0.36)
+      if last then ribbon(last, p, s * 0.035, s * 0.035, k == 0 and c or c2, 120 + i * 12) end
+      last = p
+    end
   end
 end
 function shapes.sparks(P, s, c)
@@ -103,10 +137,19 @@ function shapes.sparks(P, s, c)
   end
 end
 function shapes.flames(P, s, c, _, t)
-  for i = 0, 7 do
-    local h = (t / 450 + i / 8) % 1
-    dot(P(math.sin(i * 2.4) * 0.3 * (1 - h * 0.6), math.cos(i * 2.4) * 0.3 * (1 - h * 0.6), h * 0.9 - 0.2), s * 0.22 * (1.05 - h), yellow(c, 0.7 * (1 - h)), 170 * (1 - h) + 30)
+  local n = s > 1.3 and 14 or 9
+  local wide = math.min(s * 0.09, 0.16)
+  local tall = math.min(0.42, 0.9 / s)
+  for i = 0, n - 1 do  -- tongues: broad and bright below, a point above
+    local h = (t / 420 + i / n) % 1
+    local a, r = i * 2.4, 0.36 * math.sqrt((i + 1) / n) * (1 - h * 0.4)
+    local x, y, u = math.cos(a) * r, math.sin(a) * r, h * 0.6 - 0.3
+    local lean = math.sin(t / 70 + i * 2) * 0.05
+    local p, top = P(x + lean, y, u + tall * 0.4 * (1.1 - h)), P(x * 0.8 - lean, y * 0.8, u + tall * (1.1 - h))
+    ribbon(P(x, y, u), p, wide * 0.5 * (1.1 - h), wide * (1.1 - h), c, 130 * (1 - h) + 20)  -- swells, then runs out
+    ribbon(p, top, wide * (1.1 - h), 0, yellow(c, 0.8 * (1 - h)), 150 * (1 - h) + 20)
   end
+  dot(P(0, 0, -0.1), s * 0.4, c, 60)
 end
 function shapes.smoke(P, s, c, _, t)
   for i = 0, 6 do
@@ -143,9 +186,8 @@ function shapes.blade(P, s, c, c2)
 end
 function shapes.star(P, s, c, c2, t) star(P, 5, 0.5, s * 0.035, c, 230, t / 200 + math.pi / 2) dot(P(0, 0, 0), s * 0.12, c2, 220) end
 function shapes.aura(P, s, c, c2, t)
-  for i = -1, 1 do dot(P(0, 0, i * 0.3), s * 0.3, c, 40) end
-  for i = 0, 8 do
-    local a, h = i * 2.4, (t / 350 + i / 9) % 1
+  for i = 0, 11 do  -- tongues that run up around the body; nothing in front of the hero
+    local a, h = i * 2.4, (t / 350 + i / 12) % 1
     local r = 0.34 * (1 - h * 0.5)
     ribbon(P(math.cos(a) * r, math.sin(a) * r, h - 0.6), P(math.cos(a) * r * 0.8, math.sin(a) * r * 0.8, h - 0.25), s * 0.03, 0, i % 3 == 0 and c2 or c, 190 * (1 - h) + 30)
   end
@@ -156,7 +198,10 @@ function shapes.arc(P, s, c, c2, t)  -- the track of a swing, from left to right
     local k = i / 10 * head
     local a = math.pi * (1.08 - 1.16 * k)
     local p = P(math.cos(a) * 0.6, math.sin(a) * 0.6, 0.25 - 0.5 * k)
-    if last then ribbon(last, p, s * 0.07 * (i - 1) / 10, s * 0.07 * i / 10, i > 7 and c2 or c, 60 + 17 * i) end
+    if last then  -- a little too long, so that no gap opens in the bend
+      local q = {p[1] + (p[1] - last[1]) * 0.12, p[2] + (p[2] - last[2]) * 0.12, p[3] + (p[3] - last[3]) * 0.12}
+      ribbon(last, q, s * 0.05 * (i - 1) / 10, s * 0.05 * i / 10, i > 7 and c2 or c, 40 + 14 * i)
+    end
     last = p
   end
 end
@@ -175,11 +220,13 @@ function shapes.crystals(P, s, c, c2)
   end
 end
 -- what only flies
-function shapes.fist(P, s, c, c2)
-  for i = 0, 3 do dot(P(-0.24 + i * 0.16, 0.2, 0.1), s * 0.13, c, 220) end
-  dot(P(0, -0.05, 0), s * 0.33, c, 170)
-  dot(P(0.3, 0.05, -0.1), s * 0.12, c2, 200)
-  dot(P(0, -0.45, 0), s * 0.2, c, 110)
+function shapes.fist(P, s, c, c2)  -- the pressure of a blow: a ring ahead and the lines of its way
+  loop(P, 12, 0.36, s * 0.035, c, 200)
+  dot(P(0, 0.1, 0), s * 0.2, c2, 220)
+  for i = 0, 5 do
+    local a = i * math.pi / 3
+    ribbon(P(math.cos(a) * 0.3, 0, math.sin(a) * 0.3), P(math.cos(a) * 0.12, -0.9, math.sin(a) * 0.12), s * 0.035, 0, c, 170)
+  end
 end
 function shapes.hand(P, s, c, c2)
   dot(P(0, 0, 0), s * 0.25, c, 180)
@@ -202,8 +249,8 @@ function shapes.hammer(P, s, c, c2, t)
   ribbon(Q(-0.5, 0), Q(0.2, 0), s * 0.03, s * 0.03, c2, 240)
   ribbon(Q(0.3, -0.25), Q(0.3, 0.25), s * 0.13, s * 0.13, c, 240)
 end
-function shapes.shield(P, s, c, c2, t)
-  for i = 1, 3 do loop(P, 14, 0.17 * i, s * 0.05, i % 2 == 0 and c2 or c, 220, t / 100, true) end
+function shapes.shield(P, s, c, c2, t, flat)
+  for i = 1, 3 do loop(P, 14, 0.17 * i, s * 0.05, i % 2 == 0 and c2 or c, 220, t / 100, flat ~= false) end  -- thrown it lies flat, held it stands
   dot(P(0, 0, 0), s * 0.1, c2, 240)
 end
 function shapes.card(P, s, c, c2, t) local a = t / 50 ribbon(P(-0.3 * math.cos(a), 0, -0.3 * math.sin(a)), P(0.3 * math.cos(a), 0, 0.3 * math.sin(a)), s * 0.2, s * 0.2, c, 230) dot(P(0, 0, 0), s * 0.07, c2, 220) end
@@ -233,7 +280,7 @@ M.draw = draw
 -- ---- the move that is playing ----
 local play = nil           -- {move, clip, t0, yaw, ...}
 local flight = nil         -- the hands while flying: the last pose of the `fly` move, along the flight
-local wanted, told = {}, {}
+local wanted = {}
 local now_list = nil
 
 -- Body clip: the first one that this game has and that is loaded.
@@ -297,22 +344,34 @@ local function between(keys, t, side)
   end
   return a[side] or nil
 end
-local function reach(part, h, lying)
-  if not h then return end
-  local x, y, z = place(h, lying)
-  N.SET_IK_TARGET(me(), part, 0, -1, F(x), F(y), F(z), 0, 100, 250)
-  return x, y, z
-end
 local LEFT, RIGHT, HEAD = 18905, 57005, 31086  -- bones
 local function bone(id) return Nv.GET_PED_BONE_COORDS(me(), id, 0.0, 0.0, 0.0) end
+-- The game tells where the hand bones are in the clip, not where SET_IK_TARGET brings them: remember that here.
+local held = {}
+local SHOULDER = {[3] = 45509, [4] = 40269}
+local function reach(part, h, lying)
+  held[part] = nil
+  if not h then return end
+  local x, y, z = place(h, lying)
+  -- where he will be when this frame is drawn
+  local vx, vy, vz = Nv.GET_ENTITY_VELOCITY(me())
+  local dt = Nf.GET_FRAME_TIME()
+  N.SET_IK_TARGET(me(), part, 0, -1, F(x + vx * dt), F(y + vy * dt), F(z + vz * dt), 0, 100, 250)
+  local sx, sy, sz = bone(SHOULDER[part])
+  local dx, dy, dz = x - sx, y - sy, z - sz
+  local d = math.max(0.05, math.sqrt(dx * dx + dy * dy + dz * dz))
+  local k = (math.min(d, 0.55) + 0.1) / d  -- an arm is 0.55 m long; the palm is 0.1 m past the wrist
+  held[part] = {sx + dx * k, sy + dy * k, sz + dz * k}
+end
+local function hand(part) if held[part] then return table.unpack(held[part]) end return bone(part == 3 and LEFT or RIGHT) end
 -- Where an effect starts, and which way it looks.
 local function spot(at, size)
   local x, y, z, _, _, fx, fy = body()
-  if at == "L" then x, y, z = bone(LEFT)
-  elseif at == "R" then x, y, z = bone(RIGHT)
+  if at == "L" then x, y, z = hand(3)
+  elseif at == "R" then x, y, z = hand(4)
   elseif at == "both" then
-    local lx, ly, lz = bone(LEFT)
-    x, y, z = bone(RIGHT)
+    local lx, ly, lz = hand(3)
+    x, y, z = hand(4)
     x, y, z = (x + lx) / 2, (y + ly) / 2, (z + lz) / 2
   elseif at == "eyes" or at == "mouth" then
     x, y, z = bone(HEAD)
@@ -346,6 +405,7 @@ function M.start(number, kind, yaw, flying)
   play = {m = m, kind = kind, t0 = game.time(), yaw = yaw, now_yaw = yaw, dict = dict, name = name, lying = flying, done = {},
     len = math.max(m.len, m.hit + (HOLD[kind] or 0))}
   N.SET_ENTITY_HEADING(p, F(yaw))
+  if kind ~= "gun" then N.SET_CURRENT_PED_WEAPON(p, joaat("WEAPON_UNARMED"), true) end  -- no rifle left in the hands
   if dict then
     -- 1 loop, 2 stay on the last frame, 16 upper body, 32 beside what the legs do
     local flag = (kind == "rush" and 1 or 2) + ((m.upper or flying) and 48 or 0)
@@ -386,9 +446,10 @@ function M.hands(left, right, lying) reach(3, left, lying) reach(4, right, lying
 function M.busy() return play ~= nil end
 function M.list() return list end
 function M.update(flying)
-  local cx, cy, cz = Nv.GET_GAMEPLAY_CAM_COORD()
-  eye, room = {cx, cy, cz}, 260
+  local cx, cy, cz = Nv[CAM]()
+  eye, room, blobs = {cx, cy, cz}, 260, 36
   if not flying and not (play and play.kind == "fly") then flight = nil end
+  held = {}
   if not play then
     if flight and not M.own_flight then reach(3, flight[2], true) reach(4, flight[3], true) end
     return
@@ -407,20 +468,8 @@ function M.update(flying)
   elseif flying or STILL[play.kind] then play.now_yaw = Nf.GET_ENTITY_HEADING(p) end
   local kt, last = t, m.keys[#m.keys][1]
   if play.kind == "rush" and last > 0 then kt = t % last end  -- blow after blow
-  local lx, ly, lz = reach(3, between(m.keys, kt, 2), play.lying)
-  local rx, ry, rz = reach(4, between(m.keys, kt, 3), play.lying)
-  if not play.measured and t >= m.hit and (lx or rx) then  -- once per move and session: do the hands get there?
-    play.measured = true
-    if not told[m] then
-      told[m] = true
-      local function off(id, x, y, z)
-        if not x then return "-" end
-        local bx, by, bz = bone(id)
-        return ("%.2f"):format(math.sqrt((bx - x) ^ 2 + (by - y) ^ 2 + (bz - z) ^ 2))
-      end
-      log(("move %s %s: clip %s, hands off by %s %s m"):format(m.name, play.kind, play.dict and (play.dict .. " " .. play.name) or "none", off(LEFT, lx, ly, lz), off(RIGHT, rx, ry, rz)))
-    end
-  end
+  reach(3, between(m.keys, kt, 2), play.lying)
+  reach(4, between(m.keys, kt, 3), play.lying)
   for i, f in ipairs(m.fx) do
     if t >= f.from and t <= f.to then
       local x, y, z, fx, fy = spot(f.at, f.size)
@@ -460,9 +509,13 @@ function M.beam(number, t, x0, y0, z0, x1, y1, z1, width, c)
   elseif s.shape == "twin" then
     for i = -1, 1, 2 do ribbon(P(i * 0.035, 0, 0), b, 0.02 + w * 0.15, 0.03 + w * 0.2, c, 230) ribbon(P(i * 0.035, 0, 0), b, 0.01, 0.02, c2, 255) end
   else
-    ribbon(a, b, w, w, c, 110)
-    ribbon(a, b, w * 0.6, w * 0.6, c, 170)
-    ribbon(a, b, w * 0.25, w * 0.25, c2, 255)
+    local swell = 1 + 0.12 * math.sin(t / 25)  -- it throbs
+    local near = P(0, math.min(d * 0.4, 1.0 + w * 2), 0)  -- grows out of the hand to its full width
+    for _, l in ipairs({{1.0, c, 60}, {0.72, c, 90}, {0.45, c, 150}, {0.2, c2, 245}}) do
+      local v = w * l[1] * swell
+      ribbon(a, near, math.min(v * 0.3, 0.08), v, l[2], l[3])
+      ribbon(near, b, v, v, l[2], l[3])
+    end
     if s.shape == "spiral" then  -- a second beam winds around it
       local last
       for i = 0, math.floor(math.min(40, d / 0.7)) do
@@ -476,14 +529,14 @@ function M.beam(number, t, x0, y0, z0, x1, y1, z1, width, c)
         dot(P(math.sin(i * 2.4 + t / 90) * w, f, math.cos(i * 2.4 + t / 90) * w), w * 0.9, i % 3 == 0 and c2 or (s.shape == "flame" and yellow(c, 0.5) or c), 120)
       end
     else
-      for i = 1, 5 do dot(P(0, (i / 5 + t / 300) % 1 * d, 0), w * 1.25, c, 90) end
+      for i = 1, 5 do dot(P(0, (i / 5 + t / 300) % 1 * d, 0), math.min(w * 1.25, 0.45), c, 90) end
     end
     if not RAY[s.shape] then  -- a fist, a dragon, a hand... at the head of it
       local h = math.min(1, t / 250)
       draw(s.shape, x0 + (x1 - x0) * h, y0 + (y1 - y0) * h, z0 + (z1 - z0) * h, x1 - x0, y1 - y0, z1 - z0, math.max(1.0, s.size * width * 3), c, c2, t)
     end
   end
-  dot(a, w * 1.1, c, 130)
+  dot(a, math.min(w * 1.1, 0.35), c, 130)
   light(x0, y0, z0, c, 6.0)
   light(x1, y1, z1, c, 10.0)
 end
@@ -492,8 +545,15 @@ function M.shot(number, t, x, y, z, dx, dy, dz, size, c)
   local m = M.move(number)
   local s = m and m.shot or {shape = "orb", size = 1, color2 = WHITE}
   size = size * s.size
-  ribbon({x - dx * size * 3, y - dy * size * 3, z - dz * size * 3}, {x, y, z}, 0, size * 0.18, c, 120)
+  local tail = math.min(size * 3, 4)
+  ribbon({x - dx * tail, y - dy * tail, z - dz * tail}, {x, y, z}, 0, math.min(size * 0.18, 0.2), c, 110)
   draw(s.shape, x, y, z, dx, dy, dz, size, c, s.color2, t)
+end
+-- The same thing held up as a shield: it stands and leaves no track.
+function M.guard(number, t, x, y, z, dx, dy, size, c)
+  local m = M.move(number)
+  local s = m and m.shot or {shape = "ring", size = 1, color2 = WHITE}
+  draw(s.shape == "none" and "ring" or s.shape, x, y, z, dx, dy, 0.0, math.min(size * s.size, 1.9), c, s.color2, t, false)
 end
 local HEAVY = {web = true, disc = true, rune = true, ring = true, shield = true}
 -- A ring of them, flying out from a point (radius > 0 grows from the caller).

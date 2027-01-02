@@ -60,9 +60,7 @@ local function aim(range)
   return tx, ty, tz, false
 end
 
-local function sphere(x, y, z, r, c, alpha)
-  N.DRAW_MARKER(28, x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, r, r, r, c[1], c[2], c[3], alpha, false, false, 2, false, nil, nil, false)
-end
+local sphere = M.sphere
 local function light(x, y, z, c, range) N.DRAW_LIGHT_WITH_RANGE(x, y, z, c[1], c[2], c[3], range, 6.0) end
 local function line(x0, y0, z0, x1, y1, z1, c, w) M.ribbon({x0, y0, z0}, {x1, y1, z1}, w or 0.03, w or 0.03, c, 230) end
 local function boom(x, y, z, kind, scale) N.ADD_EXPLOSION(x, y, z, kind or 0, scale or 1.0, true, false, 0.3) end
@@ -159,9 +157,7 @@ local kinds = {
     local p = me()
     flying, rise_until = true, game.time() + 700
     N.SET_ENTITY_HAS_GRAVITY(p, false)
-    N.CLEAR_PED_TASKS(p)
-    N.TASK_SKY_DIVE(p)
-  end},
+  end},  -- gait.lua plays the pose
   beam = {300, function(c, _, n)
     local last = -100
     job(function(t)
@@ -277,7 +273,7 @@ local kinds = {
       local x, y, z = position()
       N.SET_ENTITY_VELOCITY(me(), fx * 50.0, fy * 50.0, fz * 50.0)
       M.shot(n, t, x + fx * 0.6, y + fy * 0.6, z + 0.2, fx, fy, fz, 0.9, c)
-      for i = -1, 1 do line(x, y, z + i * 0.45, x - fx * (8.0 - i * i * 3), y - fy * (8.0 - i * i * 3), z + i * 0.45 - fz * 8.0, c, 0.08) end
+      for i = -1, 1 do M.ribbon({x, y, z + i * 0.45}, {x - fx * (8.0 - i * i * 3), y - fy * (8.0 - i * i * 3), z + i * 0.45 - fz * 8.0}, 0.06, 0, c, 170) end
       light(x, y, z, c, 10.0)
       if t - last >= 80 then
         last = t
@@ -482,8 +478,7 @@ local kinds = {
     job(function(t)
       local x, y, z = position()
       local fx, fy = camera()
-      sphere(x, y, z, 1.5, c, 35)
-      M.shot(n, t, x + fx * 1.2, y + fy * 1.2, z + 0.3, fx, fy, 0.0, 1.5, c)
+      M.guard(n, t, x + fx * 1.1, y + fy * 1.1, z + 0.3, fx, fy, 1.5, c)
       return t > 10000
     end)
   end},
@@ -599,7 +594,8 @@ local function fly(p)
   local own = G.fly()
   local top = own and own.mps + 0.0 or 75.0
   local speed = control(21) and top or top * 0.4
-  local vz = fz * forward * speed
+  local tilt = math.abs(fz) < 0.25 and 0.0 or (fz - (fz > 0 and 0.25 or -0.25)) / 0.75  -- level until the camera clearly looks up or down
+  local vz = tilt * forward * speed
   if control(22) or game.time() < rise_until then vz = vz + 15.0 end
   if control(36) then vz = vz - 15.0 end
   N.SET_ENTITY_VELOCITY(p, (fx * forward + rx * side) * speed, (fy * forward + ry * side) * speed, vz)
@@ -615,8 +611,8 @@ local function passive(p, t)
   N.SET_PED_CAN_RAGDOLL(p, false)
   if rage then
     local x, y, z = position()
-    sphere(x, y, z, 1.2, hero.color, 60)
-    light(x, y, z, hero.color, 8.0)
+    M.draw("aura", x, y, z, 0.0, 1.0, 0.0, 2.1, hero.color, {255, 255, 255}, t, true)
+    light(x, y, z, hero.color, 5.0)
   end
   if (has.regen or rage) and t >= regen_at then
     regen_at = t + 500

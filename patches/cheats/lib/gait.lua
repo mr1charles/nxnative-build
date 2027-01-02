@@ -10,10 +10,15 @@ local WHITE = {255, 255, 255}
 
 local now, running, speed, yaw, last_t = nil, false, 0.0, 0.0, 0
 local past, puffs, jump = {}, {}, nil
+-- How a hero hangs in the air: arms ahead, flat with the arms along the body, hovering, upright.
+local AIR = {ahead = {"swimming@swim", "dive_sprint"}, flat = {"swimming@swim", "dive_glide"}, hover = {"swimming@base", "dive_idle"},
+  up = {"amb@world_human_stand_impatient@male@no_sign@base", "base"}}
+local pose, posed_at = nil, 0
 
 function G.pick(key)
   now, past, puffs, jump = list[key], {}, {}, nil
   N.REQUEST_ANIM_DICT(RUN[1])
+  if now and now.fly then for _, c in pairs(AIR) do N.REQUEST_ANIM_DICT(c[1]) end end
 end
 function G.fly() return now and now.fly end
 local function stop_run()
@@ -73,7 +78,7 @@ local function run(p, r, dt)
   N.SET_ENTITY_ROTATION(p, F(-math.min(24, speed * 0.4)), 0.0, F(yaw), 2, true)  -- the faster, the further he leans
   N.SET_ENTITY_VELOCITY(p, F(fx * speed), F(fy * speed), F(math.max(-40, math.min(40, vz))))
   N.SET_ENTITY_ANIM_SPEED(p, RUN[1], RUN[2], F(math.min(r.rate, 0.9 + speed / 20)))
-  if r.arms == "back" then M.hands({-0.28, -0.5, 0.05}, {0.28, -0.5, 0.05})
+  if r.arms == "back" then M.hands({-0.3, -0.5, 0.4}, {0.3, -0.5, 0.4})
   elseif r.arms == "one" then M.hands(nil, {-0.12, 0.22, 0.0})
   elseif r.arms == "down" then M.hands({-0.3, 0.02, -0.12}, {0.3, 0.02, -0.12}) end
 end
@@ -105,16 +110,21 @@ local function leap(p, j, t)
 end
 
 -- What stays behind a fast body: the places it was in the last moments, newest first.
-local function bolt(from, n, side, up, wild, w, c, seed, t)
+local function bolt(n, side, up, wild, w, c, seed, t)
   local last
+  local function jag(i) local k = math.sin(i * 12.9898 + seed * 78.2 + t // 60) * 43758.5 return (k - math.floor(k) - 0.5) * wild end
   for i = 1, n do
     local q = past[i]
     local s = (i - 1) / n
-    local k = math.sin(i * 12.9898 + seed * 78.2 + t // 70) * 43758.5
-    k = (k - math.floor(k) - 0.5) * wild * math.min(1, i / 3)
-    local a = {q[1] + q[4] * (side + k), q[2] + q[5] * (side + k), q[3] + up + k * 0.6}
-    if i == 1 and from then a = from end
-    if last then M.ribbon(last, a, w * (1 - s), w * (1 - s * 1.05), c, 235 * (1 - s) + 15) end
+    local k = jag(i) * math.min(1, i / 3)
+    local a = {q[1] + q[4] * (side + k), q[2] + q[5] * (side + k), q[3] + up + jag(i + 50) * 0.8}
+    if last then  -- a kink between two places makes it a bolt and not a line
+      local h = 0.35 + 0.3 * (jag(i + 9) / wild + 0.5)
+      local u, v = jag(i + 20), jag(i + 70) * 0.9
+      local m = {last[1] + (a[1] - last[1]) * h + q[4] * u, last[2] + (a[2] - last[2]) * h + q[5] * u, last[3] + (a[3] - last[3]) * h + v}
+      M.ribbon(last, m, w * (1 - s), w * (1 - s), c, 235 * (1 - s) + 15)
+      M.ribbon(m, a, w * (1 - s), w * (1 - s * 1.05), c, 235 * (1 - s) + 15)
+    end
     last = a
   end
 end
@@ -140,11 +150,12 @@ local function trail(p, r, t, quick, lying)
       end
     end
     if kind == "lightning" then
-      bolt(nil, n, 0.0, 0.1, 0.5, 0.16, c, 1, t)       -- the glow, then thin bright bolts in it
-      bolt(nil, n, 0.0, 0.1, 0.5, 0.05, c2, 1, t)
-      bolt(nil, n, -0.25, -0.5, 0.7, 0.06, c, 2, t)
-      bolt(nil, n, 0.25, 0.5, 0.7, 0.06, c, 3, t)
-      bolt(nil, math.min(n, 8), 0.1, -0.8, 0.9, 0.035, c2, 4, t)
+      n = math.min(n, 9)
+      bolt(n, 0.0, 0.1, 0.5, 0.07, c, 1, t)          -- the glow, then thin bright bolts in it
+      bolt(n, 0.0, 0.1, 0.5, 0.025, c2, 1, t)
+      bolt(n, -0.25, -0.5, 0.7, 0.03, c, 2, t)
+      bolt(n, 0.25, 0.5, 0.7, 0.03, c, 3, t)
+      bolt(math.min(n, 6), 0.1, -0.8, 0.9, 0.02, c2, 4, t)
       M.light(x, y, z, c, 9.0)
     elseif kind == "streak" or kind == "blur" or kind == "wind" then
       local w, most = kind == "wind" and 0.03 or kind == "blur" and 0.2 or 0.09, kind == "blur" and 60 or kind == "wind" and 90 or 170
@@ -188,6 +199,24 @@ local function steps(r, t)
   end
 end
 
+-- The body in flight. A power plays on top of it with the arms only.
+local function air(p, f, t, busy, vx, vy, vz)
+  local quick = vx * vx + vy * vy > 36
+  local ahead = f.lying and math.max(f.left and f.left[3] or 0, f.right and f.right[3] or 0) > 0.7
+  local want = not f.lying and AIR.up or not quick and AIR.hover or ahead and AIR.ahead or AIR.flat
+  if not busy and (want ~= pose or t - posed_at > 500) then
+    posed_at = t
+    if not Nb.HAS_ANIM_DICT_LOADED(want[1]) then N.REQUEST_ANIM_DICT(want[1])
+    elseif want ~= pose or not Nb.IS_ENTITY_PLAYING_ANIM(p, want[1], want[2], 3) then
+      pose = want
+      N.TASK_PLAY_ANIM(p, want[1], want[2], 4.0, -4.0, -1, 1, 0.0, false, false, false)
+    end
+  end
+  if want == AIR.up then  -- leans into the flight
+    N.SET_ENTITY_ROTATION(p, F(-math.min(30, math.sqrt(vx * vx + vy * vy) * 0.6)), 0.0, Nf.GET_ENTITY_HEADING(p), 2, true)
+  end
+  return want ~= AIR.hover
+end
 -- Every frame. `busy`: a power plays its own pose. Returns true while it moves the body itself.
 function G.update(flying, busy)
   local p, t = me(), game.time()
@@ -198,12 +227,17 @@ function G.update(flying, busy)
   if flying then
     stop_run()
     local f = now.fly
+    local vx, vy, vz = Nv.GET_ENTITY_VELOCITY(p)
+    local reaches = air(p, f or {lying = true}, t, busy, vx, vy, vz)
     if f then
-      if not busy then M.hands(f.left, f.right, f.lying) end
-      local vx, vy, vz = Nv.GET_ENTITY_VELOCITY(p)
+      if not busy and reaches then M.hands(f.left, f.right, f.lying) end
       trail(p, {trail = f.trail, color = f.color, color2 = WHITE, body = "none"}, t, vx * vx + vy * vy + vz * vz > 100, true)
     end
     return false
+  end
+  if pose then
+    if pose == AIR.up then N.SET_ENTITY_ROTATION(p, 0.0, 0.0, Nf.GET_ENTITY_HEADING(p), 2, true) end
+    pose = nil
   end
   if busy then stop_run() speed = 0.0
   elseif r.mps > 7.5 then run(p, r, dt) end
