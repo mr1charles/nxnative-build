@@ -381,12 +381,16 @@ local function ptfx(p)
   N.START_PARTICLE_FX_NON_LOOPED_AT_COORD(p[2], F(x), F(y), F(z), 0.0, 0.0, F(play.now_yaw), F(p[5]), false, false, false)
 end
 
+-- For gait.lua: both hands to places on the body, in this frame (nil: that hand stays with the clip).
+function M.hands(left, right, lying) reach(3, left, lying) reach(4, right, lying) end
+function M.busy() return play ~= nil end
+function M.list() return list end
 function M.update(flying)
   local cx, cy, cz = Nv.GET_GAMEPLAY_CAM_COORD()
   eye, room = {cx, cy, cz}, 260
   if not flying and not (play and play.kind == "fly") then flight = nil end
   if not play then
-    if flight then reach(3, flight[2], true) reach(4, flight[3], true) end
+    if flight and not M.own_flight then reach(3, flight[2], true) reach(4, flight[3], true) end
     return
   end
   local m, p, t = play.m, me(), game.time() - play.t0

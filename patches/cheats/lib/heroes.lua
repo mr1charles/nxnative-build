@@ -1,6 +1,7 @@
 -- Heroes: powers for the player. hero_list.lua (heroes.txt) says who has which; here is what each power does.
 -- No wait() here: a power is a job, a function called every frame until it returns true.
 local M = require("moves")
+local G = require("gait")
 local H = {}
 local list = {}
 local function key_of(name) return (name:upper():gsub("[^A-Z0-9]", "")) end
@@ -545,6 +546,7 @@ function H.off()
   M.stop()
   M.land()
   M.drop()
+  G.drop()
   for _, l in pairs(later) do l.f() end
   unfreeze(true)
   jobs, later, ready = {}, {}, {}
@@ -563,6 +565,8 @@ function H.set(name)
   hero = list[name]
   hero.rage_until, hero.shield_until = 0, 0
   M.pick(name)
+  G.pick(name)
+  M.own_flight = G.fly() ~= nil
   local labels = {}
   for _, p in ipairs(hero.powers) do labels[#labels + 1] = p.label end
   notify("You are " .. hero.name .. ": " .. table.concat(labels, ", "))
@@ -592,7 +596,9 @@ local function axis(c) return Nf.GET_DISABLED_CONTROL_NORMAL(0, c) end
 local function fly(p)
   local fx, fy, fz, rx, ry, yaw = camera()
   local forward, side = -axis(31), axis(30)
-  local speed = control(21) and 75.0 or 30.0
+  local own = G.fly()
+  local top = own and own.mps + 0.0 or 75.0
+  local speed = control(21) and top or top * 0.4
   local vz = fz * forward * speed
   if control(22) or game.time() < rise_until then vz = vz + 15.0 end
   if control(36) then vz = vz - 15.0 end
@@ -625,14 +631,9 @@ local function passive(p, t)
     if t - landed_at > 500 then guard = false N.SET_ENTITY_INVINCIBLE(p, false) end
   end
   if flying then return end
-  if has.jump or rage then N.SET_SUPER_JUMP_THIS_FRAME(player()) end
-  if has.speed or rage then
+  if rage then
+    N.SET_SUPER_JUMP_THIS_FRAME(player())
     N.SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER(player(), 1.49)
-    if control(21) and not Nb.IS_ENTITY_IN_AIR(p) then
-      local vx, vy, vz = Nv.GET_ENTITY_VELOCITY(p)
-      local s = math.sqrt(vx * vx + vy * vy)
-      if s > 4.0 and s < 28.0 then N.SET_ENTITY_VELOCITY(p, vx * (s + 2.0) / s, vy * (s + 2.0) / s, vz) end
-    end
   end
   if (has.strong or rage) and t >= punched and Nb.IS_PED_IN_MELEE_COMBAT(p) then  -- who was just hit flies off
     punched = t + 60
@@ -649,11 +650,12 @@ end
 function H.update()
   if not hero then return end
   local p, t = me(), game.time()
-  if Nb.IS_ENTITY_DEAD(p) then stop_flying() M.stop() jobs = {} return end
+  if Nb.IS_ENTITY_DEAD(p) then stop_flying() M.stop() G.drop() jobs = {} return end
   if flying and Nb.IS_PED_IN_ANY_VEHICLE(p, false) then stop_flying() end
   passive(p, t)
   if flying then fly(p) end
   M.update(flying)
+  G.update(flying, M.busy())
   local now = jobs
   jobs = {}  -- a job may start others
   for _, j in ipairs(now) do if not j.f(t - j.t0) then jobs[#jobs + 1] = j end end
