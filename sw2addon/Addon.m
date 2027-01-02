@@ -213,7 +213,12 @@ __attribute__((constructor)) static void addon_start(void) {
     if (!m || !a || !class_getInstanceVariable(pad, "_menu")) { SAY("the game view is not as expected: off\n"); return; }
     g_init = (void *)method_getImplementation(m); class_replaceMethod(pad, @selector(initWithFrame:), (IMP)pad_view_init, method_getTypeEncoding(m));
     Method j = class_getInstanceMethod(objc_getClass("S2Session"), sel_registerName("joinPadOf:")); if (j) g_join = (void *)method_setImplementation(j, (IMP)join_pad);
-    [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) { (void)t; if (two_players() && *g_central) dm_sw2_share(true); }];   // also in the game, when a controller comes later
+    [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) {
+        (void)t; if (!*g_central) return;
+        if (two_players()) dm_sw2_share(true);   // also in the game, when a controller comes later
+        static int held; BOOL down = NO; for (s2_pad *p = g_list(); p; p = p->next) down |= s2_pad_capture(&p->st);
+        held = down ? held + 1 : 0; if (held == 3 && !g_held) [NSNotificationCenter.defaultCenter postNotificationName:@"sw2.captureHeld" object:nil];   // Clips.m saves the last 30 seconds
+    }];
     g_appear = (void *)method_setImplementation(a, (IMP)view_will_appear);
     SAY("ready\n");
 }

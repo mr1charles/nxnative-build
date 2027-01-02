@@ -106,6 +106,8 @@ static void run(void) {
     j.r.buttons = S2_A; p->st.right = j; g_front.read(p); CHECK(g_m == DM_BTN_B);
     dm_sw2_hold(true); CHECK(!g_front.read); dm_sw2_hold(false); CHECK(g_front.read);
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"sw2.twoPlayers"]; dm_sw2_share(false); g_front.read(p); CHECK(g_joy && g_m == DM_BTN_A);
+    __block int saves = 0; [NSNotificationCenter.defaultCenter addObserverForName:@"sw2.captureHeld" object:nil queue:nil usingBlock:^(NSNotification *x) { (void)x; saves++; }];
+    p->st.right.r.buttons = S2_CAPTURE; spin(2); p->st.right.r.buttons = 0; CHECK(saves == 1);   // held once: one clip
     printf("TEST PASSED\n"); fflush(stdout); exit(0);
 }
 @interface Scene : UIResponder <UIWindowSceneDelegate>
