@@ -49,6 +49,8 @@ static void run(void) {
     printf("clip %.2f s, grey %d to %d\n", d, g0, g1); CHECK(d > 29.5 && d < 30.5);
     CHECK([a tracksWithMediaType:AVMediaTypeVideo].count == 1 && [a tracksWithMediaType:AVMediaTypeAudio].count == 1);
     CHECK(g0 > 40 && g1 - g0 > 110 && g1 - g0 < 165);   // 30 seconds of getting brighter: the newest 30, in order
+    UIButton *shown = nil; for (UIView *x in v.subviews) if ([x isKindOfClass:UIButton.class]) shown = (UIButton *)x;
+    CHECK(shown && !shown.hidden && [shown.accessibilityLabel isEqual:@"Record clips"]);   // there before recording is on
     [b reset]; CHECK(b.bytes == 0); printf("TEST PASSED\n"); fflush(stdout); exit(0);
 }
 @interface App : UIResponder <UIApplicationDelegate>

@@ -100,6 +100,7 @@ static __weak UIView *g_pad;
 static UIButton *g_button;
 
 static void clips_save(void);
+static void want(BOOL on);
 static UIViewController *top(void) { UIViewController *v = g_pad.window.rootViewController; while (v.presentedViewController) v = v.presentedViewController; return v; }
 static void message(NSString *title, NSString *text) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:text preferredStyle:UIAlertControllerStyleAlert];
@@ -109,8 +110,8 @@ static void show(void) {
     if (!g_button && g_pad) {
         UIButtonConfiguration *c = UIButtonConfiguration.grayButtonConfiguration; c.image = [UIImage systemImageNamed:@"gobackward.30"]; c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
         c.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
-        g_button = [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; clips_save(); }]];
-        g_button.accessibilityLabel = @"Save last 30 seconds"; g_button.bounds = CGRectMake(0, 0, 40, 40); g_button.alpha = 0.6;
+        g_button = [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; if (g_running) clips_save(); else want(YES); }]];
+        g_button.bounds = CGRectMake(0, 0, 40, 40); g_button.alpha = 0.6;
         [g_button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:g_button action:@selector(clips_drag:)]];
     }
     UIView *pad = g_pad; if (!pad) return;
@@ -120,7 +121,9 @@ static void show(void) {
         p.x += p.x > CGRectGetMidX(pad.bounds) ? -56 : 56; p.x = MAX(CGRectGetMinX(in), MIN(CGRectGetMaxX(in), p.x));
         g_button.center = p; [pad addSubview:g_button];
     }
-    g_button.hidden = !g_running;
+    // Always there, also with a controller connected: one tap starts recording, then each tap saves
+    UIButtonConfiguration *c = g_button.configuration; c.image = [UIImage systemImageNamed:g_running ? @"gobackward.30" : @"record.circle"]; g_button.configuration = c;
+    g_button.accessibilityLabel = g_running ? @"Save last 30 seconds" : @"Record clips";
 }
 static void stop(void) {
     if (!g_running) return;
@@ -130,7 +133,7 @@ static void stop(void) {
 static void start(void) {
     RPScreenRecorder *r = RPScreenRecorder.sharedRecorder;
     if (g_running || g_busy || !g_want) return;
-    if (!r.available) { g_want = NO; message(@"Clips can't start", @"The iPhone says screen recording is not available right now. Stop any other recording or AirPlay and try again."); return; }
+    if (!r.available) { want(NO); message(@"Clips can't start", @"The iPhone says screen recording is not available right now. Stop any other recording or AirPlay and try again."); return; }
     g_busy = YES; r.microphoneEnabled = NO; if (!g_buf) g_buf = [ClipBuffer new];
     [r startCaptureWithHandler:^(CMSampleBufferRef s, RPSampleBufferType type, NSError *e) {
         if (e || !s) return;
@@ -138,11 +141,12 @@ static void start(void) {
     } completionHandler:^(NSError *e) {
         dispatch_async(dispatch_get_main_queue(), ^{
             g_busy = NO; g_running = !e;
-            if (e) { SAY("start: %s\n", e.description.UTF8String); g_want = NO; message(@"Clips are off", e.localizedDescription); } else SAY("recording\n");
+            if (e) { SAY("start: %s\n", e.description.UTF8String); want(NO); message(@"Clips are off", e.localizedDescription); } else SAY("recording\n");
             show(); if (g_running && !g_want) stop();
         });
     }];
 }
+static void want(BOOL on) { g_want = on; [NSUserDefaults.standardUserDefaults setBool:on forKey:@"clips.on"]; if (on) start(); else stop(); }   // kept for the game's next start
 // Saving to Photos needs a sentence in the Info.plist of the app that really runs (zContainer); without it iOS would close the game.
 extern int proc_pidpath(int pid, void *buffer, uint32_t size);   // the real app: zContainer shows the game's own path everywhere else
 static BOOL may_use_photos(void) {
@@ -150,7 +154,7 @@ static BOOL may_use_photos(void) {
     return [NSDictionary dictionaryWithContentsOfFile:[@(p).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Info.plist"]][@"NSPhotoLibraryAddUsageDescription"] != nil;
 }
 static void clips_save(void) {
-    if (!g_running) { message(@"Clips are off", @"Turn on clips in this menu first. Then the last 30 seconds can be saved at any time."); return; }
+    if (!g_running) { message(@"Clips are off", @"Tap the record button first. Then the last 30 seconds can be saved at any time."); return; }
     NSDateFormatter *f = [NSDateFormatter new]; f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; f.dateFormat = @"yyyy-MM-dd h.mm.ss a";
     NSURL *dir = [[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask][0] URLByAppendingPathComponent:@"Clips" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -178,7 +182,7 @@ static id pad_init(id self, SEL cmd, CGRect r) {
     self = g_init(self, cmd, r); g_pad = self;
     UIDeferredMenuElement *items = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^give)(NSArray<UIMenuElement *> *)) {
         UIAction *on = [UIAction actionWithTitle:@"Clips" image:[UIImage systemImageNamed:@"record.circle"] identifier:nil handler:^(UIAction *a) {
-            (void)a; g_want = !(g_running || g_busy); if (g_want) start(); else stop(); }];
+            (void)a; want(!(g_running || g_busy)); }];
         on.state = g_running ? UIMenuElementStateOn : UIMenuElementStateOff; on.subtitle = @"Keeps the last 30 seconds ready";
         UIAction *save = [UIAction actionWithTitle:@"Save last 30 seconds" image:[UIImage systemImageNamed:@"gobackward.30"] identifier:nil handler:^(UIAction *a) { (void)a; clips_save(); }];
         give(g_running ? @[save, on] : @[on]);
@@ -188,7 +192,8 @@ static id pad_init(id self, SEL cmd, CGRect r) {
     NSNotificationCenter *n = NSNotificationCenter.defaultCenter;
     [n addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { (void)x; stop(); }];
     [n addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { (void)x; if (g_want) start(); }];
-    return self;
+    [n addObserverForName:@"sw2.captureHeld" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { (void)x; clips_save(); }];   // the pairing add-on: Capture held on a Switch 2 controller
+    [NSTimer scheduledTimerWithTimeInterval:2 repeats:NO block:^(NSTimer *t) { (void)t; show(); if ([NSUserDefaults.standardUserDefaults boolForKey:@"clips.on"]) want(YES); }];   // the game view has its size by then
 }
 __attribute__((constructor)) static void clips_start(void) {
     Class pad = objc_getClass("DmGamepad"); Method m = pad ? class_getInstanceMethod(pad, @selector(initWithFrame:)) : NULL;
