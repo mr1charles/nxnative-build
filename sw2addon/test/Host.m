@@ -89,7 +89,7 @@ static void run(void) {
 @implementation Scene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)s options:(UISceneConnectionOptions *)o {
     (void)s; (void)o; g_win = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene]; g_win.rootViewController = [TestLauncherViewController new]; [g_win makeKeyAndVisible];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ run(); });
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer *t) { (void)t; run(); }];   // not from the main queue: it would be stuck until run() ends
 }
 @end
 @interface App : UIResponder <UIApplicationDelegate>
