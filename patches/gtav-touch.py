@@ -329,3 +329,128 @@ void OnEscape() {
 '''),
 ('void LoadSettings() {\n','void LoadSettings() {\n  InstallCheats();\n'),
 ])
+
+# All shaders first: the app carries a list of the pipelines the game uses (pipelines_seed.bin, added when the
+# ipa is packed); they are compiled before the first game frame, behind a progress screen.
+edit('backend.cpp',[
+('#define GTAV_HOLD_MAX_MS_DEFAULT 5000\n#define GTAV_WARM_GATE_DEFAULT 300\n',
+ '#define GTAV_HOLD_MAX_MS_DEFAULT 500\n#define GTAV_WARM_GATE_DEFAULT 1800\n'),
+('    file_ = std::fopen(file.string().c_str(), "ab");\n','''    file_ = std::fopen(file.string().c_str(), "ab");
+    first += AddSeeds(all);
+'''),
+(''' private:
+  enum State { kQueued, kCompiling, kDone, kTaken };
+''','''  // The start waits for the gate (the game does not run meanwhile). Asked about 30 times a second;
+  // gives up when nothing got done for 2,000 asks in a row (counted, not timed: iOS may suspend the app).
+  bool HoldStart() {
+    const uint32_t left = GateLeft();
+    if (left != hold_left_) hold_left_ = left, hold_idle_ = 0;
+    return left && ++hold_idle_ < 2000;
+  }
+
+ private:
+  enum State { kQueued, kCompiling, kDone, kTaken };
+  // The key of a record of pipelines_seed.bin: its description (the renderer's keys are made from
+  // the game's registers, which a list from another device does not have).
+  static uint64_t SeedKey(uint64_t vs, uint64_t ps, const std::vector<uint8_t>& bytes) {
+    const uint64_t shaders[2] = {vs, ps};
+    return Hash(bytes.data(), bytes.size(), Hash(shaders, sizeof(shaders)));
+  }
+  // Adds the pipelines of <app>/pipelines_seed.bin that no record in `all` describes yet.
+  template <class Records> uint32_t AddSeeds(Records& all) {
+    FILE* f = std::fopen((std::filesystem::path(spirv_dir_).parent_path() / "pipelines_seed.bin").string().c_str(), "rb");
+    if (!f) return 0;
+    std::set<uint64_t> have;
+    for (auto& rec : all) have.insert(SeedKey(rec->vs, rec->ps, rec->bytes));
+    uint32_t head[2], added = 0;
+    uint64_t ids[3];  // number, vertex shader, pixel shader
+    while (std::fread(head, 4, 2, f) == 2 && head[0] == kMagic && head[1] >= 24 && head[1] < 65536 &&
+           std::fread(ids, 8, 3, f) == 3) {
+      auto rec = std::make_shared<Record>();
+      rec->vs = ids[1], rec->ps = ids[2];
+      rec->bytes.resize(head[1] - 24);
+      if (std::fread(rec->bytes.data(), 1, rec->bytes.size(), f) != rec->bytes.size()) break;
+      rec->key = SeedKey(rec->vs, rec->ps, rec->bytes);
+      if (!have.insert(rec->key).second) continue;
+      rec->priority = true;
+      records_[rec->key] = rec;
+      all.push_back(rec);
+      added++;
+    }
+    std::fclose(f);
+    REXLOG_INFO("[native] pipeline warm-up: {} pipelines added from the app's own list", added);
+    return added;
+  }
+  uint32_t hold_left_ = 0, hold_idle_ = 0;
+'''),
+('  std::unique_ptr<RenderPipeline> Take(uint64_t key, const std::vector<uint8_t>& bytes, double budget_ms,\n',
+ '  std::unique_ptr<RenderPipeline> Take(uint64_t key, uint64_t vs, uint64_t ps, const std::vector<uint8_t>& bytes, double budget_ms,\n'),
+('''    auto it = records_.find(key);
+    if (it == records_.end()) return nullptr;
+''','''    auto it = records_.find(key);
+    if (it == records_.end()) it = records_.find(SeedKey(vs, ps, bytes));
+    if (it == records_.end()) return nullptr;
+'''),
+('pipeline_warmer.Take(key, w.out,','pipeline_warmer.Take(key, vs_hash, ps ? ps_hash : 0, w.out,'),
+('uint32_t Backend::TakeWarmCompiled() {','bool Backend::HoldStart() { return impl_->pipeline_warmer.HoldStart(); }\n\nuint32_t Backend::TakeWarmCompiled() {'),
+])
+edit('backend.h',[('  uint32_t TakeWarmCompiled();\n','  uint32_t TakeWarmCompiled();\n  // True while the game should not start yet: the start-up gate\'s pipelines are compiling.\n  bool HoldStart();\n')])
+edit('renderer.cpp',[
+('      Present(frame);\n      AbRecord(presented);\n','''      if (!started_game_) {
+        started_game_ = true;
+        const auto since = std::chrono::steady_clock::now();
+        holding_ = true;
+        if (backend_ok_) menu::SetPreparing(backend_.Preparing());
+        while (backend_ok_ && backend_.HoldStart()) {
+          Present(frame);  // the progress screen only: the game's frame is not drawn
+          std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        holding_ = false;
+        menu::SetPreparing(0);
+        REXLOG_INFO("[native] game start held for its pipelines: {:.1f} s, {} left",
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count(),
+                    backend_ok_ ? backend_.Preparing() : 0);
+      }
+      Present(frame);
+      AbRecord(presented);
+'''),
+('    plume::RenderTexture* front = backend_ok_ && !no_backend\n','    plume::RenderTexture* front = backend_ok_ && !no_backend && !holding_\n'),
+('    if (REXCVAR_GET(gtav_native_early_fence) && !(backend_ok_ && backend_.Dumping()) &&\n','    if (REXCVAR_GET(gtav_native_early_fence) && !holding_ && !(backend_ok_ && backend_.Dumping()) &&\n'),
+('    if (interval > kHitchMs && backend_ok_) {\n','    if (interval > kHitchMs && backend_ok_ && !holding_) {\n'),
+('  std::thread thread_;\n','  std::thread thread_;\n  bool started_game_ = false, holding_ = false;  // render thread: the wait before the first frame\n'),
+])
+edit('menu.h',[('void OnEscape();\n','void OnEscape();\n// The screen before the game starts: `total` shaders to prepare, Frame gets how many are left (0: over).\nvoid SetPreparing(uint32_t total);\n')])
+edit('menu.cpp',[
+('ImDrawData* Frame(uint32_t w,','''uint32_t g_preparing = 0;  // render thread
+std::chrono::steady_clock::time_point g_preparing_since;
+void SetPreparing(uint32_t total) {
+  g_preparing = total;
+  g_preparing_since = std::chrono::steady_clock::now();
+}
+
+void DrawPreparing(ImDrawList* dl, float w, float h, uint32_t left) {
+  const uint32_t done = g_preparing - std::min(left, g_preparing);
+  const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_preparing_since).count();
+  char count[96], time[64] = "";
+  std::snprintf(count, sizeof(count), "Preparing shaders: %u of %u", done, g_preparing);
+  if (done >= 50 && s > 5) std::snprintf(time, sizeof(time), "About %.0f min left", std::ceil(s / done * left / 60));
+  dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 255));
+  float y = h * 0.40f;
+  auto line = [&](const char* text, ImU32 color) {
+    dl->AddText(ImVec2((w - ImGui::CalcTextSize(text).x) * 0.5f, y), color, text);
+    y += ImGui::GetFontSize() * 1.6f;
+  };
+  line(count, IM_COL32(255, 255, 255, 255));
+  const float x0 = w * 0.25f, x1 = w * 0.75f, bar = 10.0f * g_scale;
+  dl->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + bar), IM_COL32(60, 60, 60, 255), bar * 0.5f);
+  if (done) dl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + (x1 - x0) * float(done) / float(g_preparing), y + bar), IM_COL32(110, 200, 110, 255), bar * 0.5f);
+  y += bar + ImGui::GetFontSize();
+  line("Long the first time, short after that. Keep the app open.", IM_COL32(180, 180, 180, 255));
+  line(time, IM_COL32(180, 180, 180, 255));
+}
+
+ImDrawData* Frame(uint32_t w,'''),
+('  if (touch_overlay) touch::Draw(','  if (g_preparing) DrawPreparing(ImGui::GetForegroundDrawList(), float(w), float(h), pending_shaders);\n  else if (touch_overlay) touch::Draw('),
+('  if (!g_open && !touch_overlay && !pending_shaders && notice.empty()) return nullptr;','  if (!g_open && !touch_overlay && !pending_shaders && !g_preparing && notice.empty()) return nullptr;'),
+('  if (pending_shaders) {\n','  if (pending_shaders && !g_preparing) {\n'),
+])
