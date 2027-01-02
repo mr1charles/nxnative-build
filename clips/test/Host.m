@@ -1,6 +1,7 @@
 // Simulator test of the clip recorder: 45 made-up seconds of picture and sound go in, the last 30 must come out. The phone's own screen recorder does not exist here.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 #import "Clips.h"
 // The result also goes to a file: simctl can lose the last lines of an app that exits at once
 static void end_test(const char *s, int line) { printf("%s (line %d)\n", s, line); fflush(stdout); FILE *f = fopen([@(getenv("SHOT_DIR")) stringByAppendingPathComponent:@"result.txt"].UTF8String, "w"); if (f) { fprintf(f, "%s (line %d)\n", s, line); fclose(f); } sleep(1); exit(0); }
@@ -49,11 +50,12 @@ static void run(void) {
     save(b, to, &e); if (e) printf("%s\n", e.description.UTF8String); CHECK(!e);
     AVAsset *a = [AVURLAsset assetWithURL:to]; d = CMTimeGetSeconds(a.duration); int g0 = grey(a, 0.2), g1 = grey(a, d - 0.3);
     printf("clip %.2f s, grey %d to %d\n", d, g0, g1); CHECK(d > 29.5 && d < 30.5);
-    CHECK([a tracksWithMediaType:AVMediaTypeVideo].count == 1 && [a tracksWithMediaType:AVMediaTypeAudio].count == 1);
+    setvbuf(stdout, NULL, _IONBF, 0); printf("tracks\n"); CHECK([a tracksWithMediaType:AVMediaTypeVideo].count == 1 && [a tracksWithMediaType:AVMediaTypeAudio].count == 1);
     CHECK(g0 > 40 && g1 - g0 > 110 && g1 - g0 < 165);   // 30 seconds of getting brighter: the newest 30, in order
-    UIButton *shown = nil; for (UIView *x in v.subviews) if ([x isKindOfClass:UIButton.class]) shown = (UIButton *)x;
+    printf("button\n"); UIButton *shown = nil; for (UIView *x in v.subviews) if ([x isKindOfClass:UIButton.class]) shown = (UIButton *)x;
     CHECK(shown && !shown.hidden && [shown.accessibilityLabel isEqual:@"Record clips"]);   // there before recording is on
-    [b reset]; CHECK(b.bytes == 0); end_test("TEST PASSED", __LINE__);
+    printf("reset\n"); double t0 = CACurrentMediaTime(); [b reset]; CHECK(b.bytes == 0 && CACurrentMediaTime() - t0 < 0.5);   // turning clips off must not stop the game
+    feed(b, 50, 54); CHECK(b.seconds >= 2);   // and they can be turned on again end_test("TEST PASSED", __LINE__);
 }
 @interface App : UIResponder <UIApplicationDelegate>
 @end
