@@ -210,3 +210,122 @@ edit('menu.cpp',[
 '''),
 ('  bool was_open = g_open.exchange(!g_open.load());\n','  bool was_open = g_open.exchange(!g_open.load());\n  if (!was_open && !std::getenv("GTAV_IGNORE_SETTINGS")) SaveSettings();  // buttons moved on the screen\n'),
 ])
+
+# --- Cheats: a small button that opens a panel of big buttons; the bundled Lua mod scripts/cheats does the work ---
+here=pathlib.Path(__file__).resolve().parent/'cheats'
+edit('touch_controls.cpp',[
+('kMenu, kDpad };','kMenu, kDpad, kCheats };'),
+('''    {"Menu", kMenu, 0, false, 0.0f, 0.05f, 0.036f},  // the settings menu (centre top)
+''','''    {"Menu", kMenu, 0, false, 0.0f, 0.05f, 0.036f},  // the settings menu (centre top)
+    {"Cheat", kCheats, 0, false, 0.0f, 0.05f, 0.036f},  // the cheats panel (right of Start)
+'''),
+('''  if (c.button == X_INPUT_GAMEPAD_BACK) return''','''  if (c.kind == kCheats) return w * 0.5f + 0.30f * s * h;
+  if (c.button == X_INPUT_GAMEPAD_BACK) return'''),
+('''    if (g_editing && f.owner == kNone) return true;
+''','''    if (g_editing && f.owner == kNone) return true;
+    if (!g_editing && f.owner >= 0 && kControls[f.owner].kind == kCheats) {
+      menu::OpenCheats();  // not a game input either
+      return true;
+    }
+'''),
+])
+h=R/'menu.h'; s=h.read_text(); assert s.count('void OnEscape();\n')==1
+h.write_text(s.replace('void OnEscape();\n','void OnEscape();\nvoid OpenCheats();  // the cheats panel (touch_controls.cpp)\n'))
+lua=(here/'main.lua').read_text(); ini=(here/'mod.ini').read_text(); assert ')MOD"' not in lua+ini
+edit('menu.cpp',[
+('void Build(uint32_t fps, double frame_ms) {\n  bool open = true;\n','''std::atomic<bool> g_cheats{false};  // the open menu is the cheats panel
+
+// The mod that carries the cheats out, written to scripts/cheats when it is missing or older.
+constexpr const char* kCheatsIni = R"MOD('''+ini+''')MOD";
+constexpr const char* kCheatsLua = R"MOD('''+lua+''')MOD";
+void InstallCheats() {
+  const auto dir = ExeDir() / "scripts" / "cheats";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  for (const auto& [name, want] : {std::pair{"mod.ini", kCheatsIni}, std::pair{"main.lua", kCheatsLua}}) {
+    std::ifstream in(dir / name, std::ios::binary);
+    const std::string have((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (have == want) continue;
+    in.close();
+    std::ofstream out(dir / name, std::ios::binary | std::ios::trunc);
+    if (!(out << want)) REXLOG_WARN("[native] could not write scripts/cheats/{}", name);
+  }
+}
+
+// The names are ours (no quotes in them): they go into a line of Lua as they are.
+void Cheat(const std::string& what) {
+  script::Ask(script::Request::kEval, "local m = require('menu') m.cheats = m.cheats or {} m.cheats[#m.cheats + 1] = '" + what + "'");
+}
+
+void BuildCheats() {
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  const float top = touch::MenuButtonBottom(display.y) + display.y * 0.015f;
+  ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, top), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+  ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(display.x, display.y - top - 4.0f * g_scale));
+  ImGui::SetNextWindowSize(ImVec2(std::min(display.x * 0.94f, 800.0f * g_scale), 0.0f), ImGuiCond_Always);
+  ImGui::Begin("Cheats", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+  const float gap = ImGui::GetStyle().ItemSpacing.x;
+  const float width = (ImGui::GetContentRegionAvail().x - 3.0f * gap) / 4.0f;
+  const ImVec2 size(width, display.y * 0.085f);
+  std::string state = "Load a save first: cheats start a few seconds after the game does.";
+  for (const auto& m : script::Snapshot().mods)
+    if (m.id == "cheats") state = m.status == "running" || m.status == "waiting" ? "" : "Cheats " + m.status + " " + m.error;
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(state.empty() ? "Cheats (save your game first)" : state.c_str());
+  ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - width);
+  if (ImGui::Button("Close", size)) g_open = false;
+  if (!state.empty()) ImGui::BeginDisabled();
+
+  ImGui::TextDisabled("On / off (green is on; all off again when the game restarts)");
+  struct Toggle { const char *label, *name; bool on; };
+  static Toggle toggles[] = {{"Invincible", "god", false},          {"Infinite ammo", "ammo", false},
+                             {"Never wanted", "never_wanted", false}, {"Unbreakable car", "car_god", false},
+                             {"Fast run", "fast_run", false},        {"Super jump", "super_jump", false},
+                             {"Explosive bullets", "boom", false},   {"Slow motion", "slow_mo", false}};
+  int n = 0;
+  for (auto& t : toggles) {
+    if (n++ % 4) ImGui::SameLine();
+    const bool lit = t.on;
+    if (lit) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.55f, 0.20f, 1.0f));
+    if (ImGui::Button(t.label, size)) {
+      t.on = !t.on;
+      Cheat(std::string(t.name) + (t.on ? " on" : " off"));
+    }
+    if (lit) ImGui::PopStyleColor();
+  }
+  auto row = [&](const char* title, std::initializer_list<std::pair<const char*, const char*>> items) {
+    ImGui::TextDisabled("%s", title);
+    int i = 0;
+    for (const auto& [label, name] : items) {
+      if (i++ % 4) ImGui::SameLine();
+      if (ImGui::Button(label, size)) Cheat(name);
+    }
+  };
+  row("Do it now", {{"Health + armour", "heal"}, {"All weapons", "weapons"}, {"+$1,000,000", "money"},
+                    {"Fix my car", "fix_car"}, {"Wanted +1", "wanted_up"}, {"Lose the police", "wanted_clear"},
+                    {"Go to map marker", "marker"}, {"Change weather", "weather"}, {"6 hours later", "time"}});
+  row("Get in a", {{"Supercar", "spawn ADDER"}, {"Motorbike", "spawn BATI"}, {"Tank", "spawn RHINO"},
+                   {"Attack helicopter", "spawn BUZZARD"}, {"Fighter jet", "spawn LAZER"}, {"Monster truck", "spawn MONSTER"},
+                   {"BMX", "spawn BMX"}, {"Boat", "spawn JETMAX"}});
+  if (!state.empty()) ImGui::EndDisabled();
+  ImGui::End();
+}
+
+void Build(uint32_t fps, double frame_ms) {
+  if (g_cheats) return BuildCheats();
+  bool open = true;
+'''),
+('void OnEscape() {\n','''void OpenCheats() {
+  {
+    std::lock_guard lock(g_input_mutex);
+    g_input.clear();
+  }
+  g_cheats = true;
+  g_open = true;
+}
+void OnEscape() {
+  if (!g_open) g_cheats = false;
+'''),
+('void LoadSettings() {\n','void LoadSettings() {\n  InstallCheats();\n'),
+])
