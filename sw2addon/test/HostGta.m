@@ -34,7 +34,10 @@ static void run(void) {
     p->st.pro.r = (s2_report){.buttons = S2_A | S2_ZR | S2_PLUS | S2_LEFT, .lx = 2048, .ly = 3248, .rx = 3248, .ry = 2048};
     extern void dm_gta_test_read(void); dm_gta_test_read();
     CHECK(g_btn[0] && g_btn[6] && g_btn[13] && !g_btn[1] && g_axis[5] == 32767 && g_axis[4] == -32768 && g_axis[1] < -30000 && abs(g_axis[0]) < 500 && g_axis[2] > 30000);
-    spin(1.2); CHECK(button().hidden);
+    spin(1.2); CHECK(!button().hidden && [button().accessibilityLabel isEqual:@"Show the touch buttons"]); shot(@"gta-connected");
+    p->st.pro.r.buttons = 0; dm_gta_test_read(); CHECK(g_up);   // nothing pressed: still the controller
+    [button() sendActionsForControlEvents:UIControlEventPrimaryActionTriggered]; dm_gta_test_read(); CHECK(!g_up); spin(1.2); CHECK(button().hidden);   // GTA sees no gamepad, so it draws its buttons
+    dm_gta_test_read(); CHECK(!g_up); p->st.pro.r.buttons = S2_B; dm_gta_test_read(); CHECK(g_up && g_btn[1] && !g_btn[0]); spin(1.2); CHECK(!button().hidden);   // any press: the controller again
     extern void dm_pairing_screen(void); dm_pairing_screen(); shot(@"gta-pairing"); CHECK(g_win.rootViewController.presentedViewController);
     end_test("TEST PASSED", __LINE__);
 }
