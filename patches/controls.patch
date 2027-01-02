@@ -1,5 +1,5 @@
 diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
-index a18032882..62a801890 100644
+index a1803288..62a80189 100644
 --- a/dm/games/settings.tsv
 +++ b/dm/games/settings.tsv
 @@ -37,6 +37,7 @@ DM_VIEWPORT_SCALE	range	0.60:1.00:0.05	1.00	platform:ios	Game	Picture size	Relat
@@ -11,7 +11,7 @@ index a18032882..62a801890 100644
  DM_TOUCH_HAPTICS	toggle	-	1	platform:ios	Controls	Touch feedback
  DM_MENU_BUTTON	choice	dim=Dimmed,fade=Auto-hide,off=Off	dim	platform:ios	Controls	Menu button
 diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
-index 1d502cb1c..a811ce67a 100644
+index 1d502cb1..a811ce67 100644
 --- a/dm/gfx/nvn/hle_nvn.c
 +++ b/dm/gfx/nvn/hle_nvn.c
 @@ -201,6 +201,7 @@ static const int g_devinfo2[] = {
@@ -86,7 +86,7 @@ index 1d502cb1c..a811ce67a 100644
      uint64_t pn = f + 1;
      g_hold_ring[pn % 16] = (uint8_t)present_itv(o);
 diff --git a/dm/host/dm.h b/dm/host/dm.h
-index 22e528b30..71082a850 100644
+index 22e528b3..71082a85 100644
 --- a/dm/host/dm.h
 +++ b/dm/host/dm.h
 @@ -248,6 +248,8 @@ enum { OBS_UE_MALLOC = 21,                                       // Unreal's FMa
@@ -99,7 +99,7 @@ index 22e528b30..71082a850 100644
  uint64_t guest_ns_at_host_time(uint64_t host_ns);  // Host Mach-absolute ns projected into the current guest clock
  int guest_clock_pinned(void);  // the guest clock is frozen or DM_DETCLOCK's: guest_ns_at_host_time maps every host time to one
 diff --git a/dm/host/hle_offline.c b/dm/host/hle_offline.c
-index df7075d0b..39fbf9652 100644
+index df7075d0..39fbf965 100644
 --- a/dm/host/hle_offline.c
 +++ b/dm/host/hle_offline.c
 @@ -77,7 +77,7 @@ HLE_FORCE("_ZN2nn6socket4SendEiPKvmi", "local UDP (offline BSD service)", long,
@@ -112,7 +112,7 @@ index df7075d0b..39fbf9652 100644
  HLE_FORCE("_ZN2nn8irsensor8FinalizeERKNS0_14IrCameraHandleE", "IR camera (cut)", void, h_irs_Fini, const void *h) { (void)h; }
  HLE_FORCE("_ZN2nn8irsensor17GetIrCameraStatusERKNS0_14IrCameraHandleE", "IR camera (cut): unconnected", int, h_irs_Status, const void *h) { (void)h; return IRS_UNCONNECTED; }
 diff --git a/dm/host/hle_os.c b/dm/host/hle_os.c
-index 3548c8b76..e5ee378d5 100644
+index 3548c8b7..e5ee378d 100644
 --- a/dm/host/hle_os.c
 +++ b/dm/host/hle_os.c
 @@ -82,15 +82,66 @@ static int detclock_cfg(void) {
@@ -186,7 +186,7 @@ index 3548c8b76..e5ee378d5 100644
  // The system counter on that clock: 19.2 MHz on the Switch, 31.25 MHz (32 ns a tick) on the Switch 2, whose SDK reads cntpct_el0 and converts with that rate
  // (nn::os::GetSystemTickFrequency answers 0x1dcd650, sdk 20.5.19 Ounce). Read at 19.2 MHz, every tick span a Switch 2 game measured came out 1.63 times too short, and the
 diff --git a/dm/host/hle_sdk16.c b/dm/host/hle_sdk16.c
-index 634adaa6b..b3e1b308f 100644
+index 634adaa6..b3e1b308 100644
 --- a/dm/host/hle_sdk16.c
 +++ b/dm/host/hle_sdk16.c
 @@ -598,6 +598,7 @@ static int vsync_tick(vsync_event_t *v) {   // 0: the event is gone and this thr
@@ -208,7 +208,7 @@ index 634adaa6b..b3e1b308f 100644
          if (!vsync_tick(v)) break;
          next += period; uint64_t after = now_ns(); if (after >= next) next = after + period;   // do not fire back-to-back catch-up ticks after a stall
 diff --git a/dm/host/hle_thread.c b/dm/host/hle_thread.c
-index de95a5c99..e0849a4db 100644
+index de95a5c9..e0849a4d 100644
 --- a/dm/host/hle_thread.c
 +++ b/dm/host/hle_thread.c
 @@ -1625,6 +1625,8 @@ static int svc_thread_impl(int num, uint64_t *regs, thr_t *me) {
@@ -220,12 +220,74 @@ index de95a5c99..e0849a4db 100644
          // A sleep, and YieldToAnyThread (-2), which takes the thread off its core so that lower-priority threads run there, end its part in a handoff;
          // the other yields (0, -1) pass the core only to threads of its own priority or higher
          if ((ns > 0 || ns == -2) && me && me->nhand) { g_lock(); hand_leave(me); g_unlock(); }
+diff --git a/dm/host/pad_switch2_apple.h b/dm/host/pad_switch2_apple.h
+index e6e37297..f11418fe 100644
+--- a/dm/host/pad_switch2_apple.h
++++ b/dm/host/pad_switch2_apple.h
+@@ -36,6 +36,9 @@ typedef struct {
+ } dm_switch2_front;
+ 
+ int dm_switch2_start(const dm_switch2_front *front);   // 1: started; 0: off (DM_SW2 is not 1, or the Info.plist has no Bluetooth usage description)
++                                                       // Called again, the new front end takes over the pads already connected (iOS: paired on the settings screen, then the game starts)
++enum { DM_SWITCH2_OFF, DM_SWITCH2_STARTING, DM_SWITCH2_NO_BLUETOOTH, DM_SWITCH2_DENIED, DM_SWITCH2_SEARCHING, DM_SWITCH2_CONNECTING };   // also PairingScreen.swift PairStatus
++int dm_switch2_status(void);                            // where pairing is, for a pairing screen (the connected pads are dm_switch2_pads)
+ void dm_switch2_active(int on);                         // focus lost (0): the sensors stop driving the game's; back (1): they continue
+ s2_pad *dm_switch2_pads(void);                          // the pads, a list through next
+ // Rumble: the sink for a player whose pad is a Switch 2 controller (dm_haptics_apple_set_sink(player, dm_switch2_rumble)). The game's two full-key motors, left and right, reach the
+diff --git a/dm/host/pad_switch2_apple.m b/dm/host/pad_switch2_apple.m
+index da82ec7f..d00afa84 100644
+--- a/dm/host/pad_switch2_apple.m
++++ b/dm/host/pad_switch2_apple.m
+@@ -647,8 +647,34 @@ static void s2_rumble_timer(void) {
+     });
+ }
+ 
++int dm_switch2_status(void) {
++    if (!g_central) return DM_SWITCH2_OFF;
++    switch (g_central.state) {
++        case CBManagerStatePoweredOn: break;
++        case CBManagerStateUnauthorized: return DM_SWITCH2_DENIED;
++        case CBManagerStatePoweredOff: case CBManagerStateUnsupported: return DM_SWITCH2_NO_BLUETOOTH;
++        default: return DM_SWITCH2_STARTING;
++    }
++    for (S2Session *s in g_sessions.allValues) if (!s.live) return DM_SWITCH2_CONNECTING;
++    return DM_SWITCH2_SEARCHING;
++}
++static void s2_stop(void) {   // turned off after it was on (a controller paired on the settings screen, then the setting turned off)
++    [g_central stopScan];
++    for (S2Session *s in g_sessions.allValues) { [g_central cancelPeripheralConnection:s.peripheral]; s2_session_closed(s); }
++    g_central = nil;
++}
++// Each pad asks the new front end for a player; its lights and Joy-Con sides follow at its next report (playerSync)
++static void s2_hand_over(void) {
++    NSMutableSet<NSValue *> *asked = [NSMutableSet new], *refused = [NSMutableSet new];   // a pair of Joy-Cons is two sessions on one pad
++    for (S2Session *s in g_sessions.allValues) {
++        NSValue *pad = s.pad ? [NSValue valueWithPointer:s.pad] : nil; if (!pad) continue;
++        if (![asked containsObject:pad]) { [asked addObject:pad]; if (!g_front.attach || !g_front.attach(s.pad)) [refused addObject:pad]; }
++        if ([refused containsObject:pad]) [s fail:@"all players are taken"];
++    }
++}
++
+ int dm_switch2_start(const dm_switch2_front *front) {
+-    const char *e = getenv("DM_SW2"); if (!e || !atoi(e)) return 0;   // off by default: no Bluetooth client, so no permission prompt
++    const char *e = getenv("DM_SW2"); if (!e || !atoi(e)) { if (g_central) s2_stop(); return 0; }   // off by default: no Bluetooth client, so no permission prompt
+     if (![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSBluetoothAlwaysUsageDescription"]) {
+         LOG("[sw2] Switch 2 controllers are off: this app's Info.plist has no NSBluetoothAlwaysUsageDescription (an app packed with a newer pack_app.py has it)");
+         return 0;
+@@ -660,6 +686,7 @@ int dm_switch2_start(const dm_switch2_front *front) {
+     e = getenv("DM_SW2_MOTION_SIDE"); g_motion_right = !(e && (e[0] == 'L' || e[0] == 'l'));
+     e = getenv("DM_SW2_MAP"); if (e && !(g_map_set = s2_map_parse(e, g_map))) LOG("[sw2] DM_SW2_MAP is not six numbers of 1..6 (signs allowed), like -1,-2,-3,4,5,6: using the built-in maps");
+     e = getenv("DM_SW2_GYRO_DPS"); if (e && atof(e) > 0) g_gyro = (float)atof(e) * 3.14159265358979323846f / 180.f;
++    if (g_central) { s2_hand_over(); return 1; }
+     g_sessions = [NSMutableDictionary new];
+     g_delegate = [S2Central new];
+     unsigned v[6]; char sep; e = getenv("DM_SW2_HOST");
 diff --git a/dm/ios/Sources/ControlsScreen.swift b/dm/ios/Sources/ControlsScreen.swift
 new file mode 100644
-index 000000000..613367243
+index 00000000..28e1a3b6
 --- /dev/null
 +++ b/dm/ios/Sources/ControlsScreen.swift
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,70 @@
 +// The Controls screen: what each button presses, separately for the touch gamepad, controllers and a keyboard (DmGamepad.m dm_map_*). Opened from the
 +// settings screen and from the in-game menu; a pick is saved and applies at once.
 +import SwiftUI
@@ -284,25 +346,32 @@ index 000000000..613367243
 +}
 +
 +@_cdecl("dm_controls_screen")
-+public func presentControlsScreen() {
++public func presentControlsScreen() { presentOverGame { ControlsScreen(done: $0) } }
++
++func presentOverGame<V: View>(_ content: (@escaping () -> Void) -> V) {
 +    let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
 +    guard var top = windows.first?.rootViewController else { return }
 +    while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
 +    weak var shown: UIViewController?
-+    let screen = DmHostingController(rootView: ControlsScreen { shown?.dismiss(animated: true) })
++    let screen = DmHostingController(rootView: content { shown?.dismiss(animated: true) })
 +    screen.overrideUserInterfaceStyle = .dark
 +    shown = screen
 +    top.present(screen, animated: true)
 +}
 diff --git a/dm/ios/Sources/DmGameMenu.h b/dm/ios/Sources/DmGameMenu.h
-index 66ee23566..df350e0c9 100644
+index 66ee2356..367a19a3 100644
 --- a/dm/ios/Sources/DmGameMenu.h
 +++ b/dm/ios/Sources/DmGameMenu.h
-@@ -23,6 +23,13 @@ int dm_pad_opacity(void);   // 25, 50, 75 or 100 (percent)
+@@ -23,6 +23,18 @@ int dm_pad_opacity(void);   // 25, 50, 75 or 100 (percent)
  void dm_pad_opacity_set(int pct);
  bool dm_pad_custom_changed(void);   // any touch customization differs from default
  void dm_pad_custom_reset(void);   // restores all touch customizations to defaults
 +void dm_controls_screen(void);   // ControlsScreen.swift: opens the button mapping screen over the game
++void dm_pairing_screen(void);   // PairingScreen.swift: opens the Switch 2 controller pairing screen over the game
++bool dm_sw2_pair(void);   // DmGamepad.m: turns DM_SW2 on and looks for controllers, before the game starts too; false: this app has no Bluetooth
++int dm_sw2_status(void);   // pad_switch2_apple.h DM_SWITCH2_*
++const char *dm_sw2_pad_name(int i);   // the i-th connected pad, NULL past the last
++int dm_sw2_pad_pressed(int i);   // a button it holds down now (DM_BTN_* bit number, 0..15), -1 = none
 +void dm_pad_edit(void);   // Move buttons: every touch drags a control until Done
 +enum { DM_MAP_TOUCH = 0, DM_MAP_CONTROLLER, DM_MAP_KEYBOARD, DM_MAP_N };   // button maps (ControlsScreen.swift), saved per game and applied at once
 +int dm_map_get(int which, int source);   // the button (DM_BTN_* bit number, 0..15) a source button presses, -1 = none
@@ -313,7 +382,7 @@ index 66ee23566..df350e0c9 100644
  bool dm_setting_live(const char *env, const char *value);   // front_ios.m: value NULL asks whether the running game takes env at once; otherwise applies it
  #ifdef __cplusplus
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index 504faa60f..59375db3e 100644
+index 504faa60..db6cbd99 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
 @@ -5,7 +5,7 @@
@@ -874,7 +943,35 @@ index 504faa60f..59375db3e 100644
      const char *e = getenv("DM_PAD_MERGE"); g_merge = e && atoi(e);
      e = getenv("DM_PAD_PRESS_TO_JOIN"); g_press_to_join = !g_merge && e && atoi(e);
      LOG("front end: %s", g_merge ? "every controller is player 1 (DM_PAD_MERGE)" : "each controller is a player of its own, the touch gamepad plays with player 1");
-@@ -1439,6 +1629,20 @@ int dm_pad_opacity(void) { return g_view ? [g_view padOpacity] : 100; }
+@@ -1421,6 +1611,27 @@ static void s2pad_detach(s2_pad *d) {   // d is already off the transport's list
+ }
+ static const dm_switch2_front g_s2front = {s2pad_attach, s2pad_detach, s2pad_read, s2pad_player, s2pad_blocked, &g_padmap};
+ 
++// The pairing screen (PairingScreen.swift). Before the game starts no pad is a player: pads_start hands the ones connected by then to g_s2front.
++static int s2wait_attach(s2_pad *d) { (void)d; return 1; }
++static int s2wait_player(s2_pad *d) { (void)d; return -1; }
++static const dm_switch2_front g_s2wait = {.attach = s2wait_attach, .player = s2wait_player};
++bool dm_sw2_pair(void) {
++    setenv("DM_SW2", "1", 1);
++    return dm_switch2_status() != DM_SWITCH2_OFF || dm_switch2_start(g_view ? &g_s2front : &g_s2wait);
++}
++int dm_sw2_status(void) { return dm_switch2_status(); }
++static s2_pad *s2_pad_at(int i) { s2_pad *d = dm_switch2_pads(); while (d && i-- > 0) d = d->next; return d; }
++const char *dm_sw2_pad_name(int i) {
++    s2_pad *d = s2_pad_at(i); if (!d) return NULL;
++    if (d->st.pro.have) return "Pro Controller 2";
++    return d->st.left.have && d->st.right.have ? "Joy-Con 2 pair" : d->st.left.have ? "Joy-Con 2 (left)" : "Joy-Con 2 (right)";
++}
++int dm_sw2_pad_pressed(int i) {
++    s2_pad *d = s2_pad_at(i); uint64_t m; int32_t st[4];
++    if (!d || !s2_pad_input(&d->st, &m, st) || !(m & 0xFFFF)) return -1;
++    return __builtin_ctzll(m);
++}
++
+ UIView *dm_gamepad_view(CGRect frame) { DmGamepad *v = [[DmGamepad alloc] initWithFrame:frame]; g_view = v; return v; }
+ void dm_gamepad_arrange(UIView *view, DmLayout layout) { [(DmGamepad *)view arrange:layout]; }
+ void dm_gamepad_opmode_changed(void) { [g_view opmodeChanged]; }
+@@ -1439,6 +1650,20 @@ int dm_pad_opacity(void) { return g_view ? [g_view padOpacity] : 100; }
  void dm_pad_opacity_set(int pct) { [g_view setPadOpacity:pct]; }
  bool dm_pad_custom_changed(void) { return g_view && [g_view customChanged]; }
  void dm_pad_custom_reset(void) { [g_view resetCustomPrefs]; }
@@ -896,10 +993,10 @@ index 504faa60f..59375db3e 100644
      dispatch_async(dispatch_get_main_queue(), ^{
          for (GCController *c in GCController.controllers) dm_motion_rearm(c);
 diff --git a/dm/ios/Sources/GameMenu.swift b/dm/ios/Sources/GameMenu.swift
-index 02f4d93ec..56221397a 100644
+index 02f4d93e..50dca9ab 100644
 --- a/dm/ios/Sources/GameMenu.swift
 +++ b/dm/ios/Sources/GameMenu.swift
-@@ -45,7 +45,11 @@ private func gameMenuItems() -> [UIMenuElement] {
+@@ -45,7 +45,12 @@ private func gameMenuItems() -> [UIMenuElement] {
          let tapOn = dm_pad_tap()
          controls.append(UIAction(title: GameMenuText.tap.text, state: tapOn ? .on : .off) { _ in dm_pad_tap_set(!tapOn) })
      }
@@ -909,30 +1006,33 @@ index 02f4d93ec..56221397a 100644
 +        controls.append(UIAction(title: "Move buttons", image: UIImage(systemName: "arrow.up.and.down.and.arrow.left.and.right")) { _ in dm_pad_edit() })
 +    }
 +    controls.append(UIAction(title: "Button mapping", image: UIImage(systemName: "gamecontroller")) { _ in presentControlsScreen() })
++    controls.append(UIAction(title: "Pair a Switch 2 controller", image: UIImage(systemName: "dot.radiowaves.left.and.right")) { _ in presentPairingScreen() })
      var items: [UIMenuElement] = []
      var placed = false
      if let m = gameMenuModel {
 diff --git a/dm/ios/Sources/Launcher.swift b/dm/ios/Sources/Launcher.swift
-index 513914b39..53bc2ef0d 100644
+index 513914b3..642ad239 100644
 --- a/dm/ios/Sources/Launcher.swift
 +++ b/dm/ios/Sources/Launcher.swift
-@@ -56,6 +56,7 @@ private struct LauncherView: View {
+@@ -56,6 +56,8 @@ private struct LauncherView: View {
      let play: () -> Void
      @State private var memory = os_proc_available_memory()
      @State private var inAdvanced = false
 +    @State private var inControls = false
++    @State private var inPairing = false
      @State private var checking = false
      @State private var check = 0   // which Play the running check is for: one the player went on from without it is dropped
      @State private var report: SaveSyncReport?
-@@ -98,6 +99,7 @@ private struct LauncherView: View {
+@@ -98,6 +100,8 @@ private struct LauncherView: View {
          }
          .background(Surface.ground.ignoresSafeArea())
          .preferredColorScheme(.dark)
 +        .sheet(isPresented: $inControls) { ControlsScreen { inControls = false } }
++        .sheet(isPresented: $inPairing) { PairingScreen { inPairing = false } }
          // Native fileImporter above the landscape/portrait split: presents UIDocumentPickerViewController directly (not embedded as a child of a SwiftUI sheet host), avoids per-row Section modifiers (LNPANDY/NX2Apple#315), and keeps picker identity across orientation changes (seedds/nxnative#3278).
          .fileImporter(isPresented: $pickingCloudFolder, allowedContentTypes: [.folder]) { result in
              switch result {
-@@ -202,6 +204,18 @@ private struct LauncherView: View {
+@@ -202,6 +206,28 @@ private struct LauncherView: View {
                  Box(inset: false) {
                      AdvancedNavRow(changed: advancedChangedCount, open: openAdvanced)
                  }
@@ -947,12 +1047,233 @@ index 513914b39..53bc2ef0d 100644
 +                        .padding(.horizontal, 10).padding(.vertical, 8).frame(minHeight: 40).contentShape(.rect)
 +                    }
 +                    .buttonStyle(PressRow())
++                    Button { inPairing = true } label: {
++                        HStack(spacing: 10) {
++                            Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(.secondary).frame(width: 20)
++                            Text("Pair a Switch 2 controller")
++                            Spacer(minLength: 8)
++                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
++                        }
++                        .padding(.horizontal, 10).padding(.vertical, 8).frame(minHeight: 40).contentShape(.rect)
++                    }
++                    .buttonStyle(PressRow())
 +                }
                  Box {
                      HStack(spacing: 12) {
                          RowLabel(icon: "memorychip") { Text("Memory available") }
+diff --git a/dm/ios/Sources/PairingScreen.swift b/dm/ios/Sources/PairingScreen.swift
+new file mode 100644
+index 00000000..4e21f810
+--- /dev/null
++++ b/dm/ios/Sources/PairingScreen.swift
+@@ -0,0 +1,205 @@
++// The Switch 2 controller pairing screen: where Sync is, what to do, and what Bluetooth is doing now (DmGamepad.m dm_sw2_*). Opened from the settings
++// screen, where a controller stays connected until the game takes it, and from the in-game menu.
++import SwiftUI
++import UIKit
++
++private enum PairStatus: Int32 { case off, starting, noBluetooth, denied, searching, connecting }   // pad_switch2_apple.h DM_SWITCH2_*
++
++private struct PairedPad: Identifiable, Equatable { let id: Int; let name: String }
++
++struct PairingScreen: View {
++    let done: () -> Void
++    @State private var joycon = false
++    @State private var status = PairStatus.off
++    @State private var pads: [PairedPad] = []
++    @State private var pressed: [Int: (button: String, at: Date)] = [:]   // kept a second, so a short press can be read
++    @State private var unavailable = false
++
++    private func start() {
++        if let m = gameMenuModel, let s = m.settings.first(where: { $0.env == "DM_SW2" }) { m.choose(s, "1") }   // on for the next starts too
++        unavailable = !dm_sw2_pair()
++        poll()
++    }
++
++    private func poll() {
++        let now = PairStatus(rawValue: dm_sw2_status()) ?? .off
++        if now != status { status = now }
++        var list: [PairedPad] = []
++        while let name = dm_sw2_pad_name(Int32(list.count)) { list.append(PairedPad(id: list.count, name: String(cString: name))) }
++        if list != pads { pads = list; pressed = [:] }
++        for pad in list {
++            let bit = dm_sw2_pad_pressed(Int32(pad.id))
++            if let button = ControlsScreen.buttons.first(where: { $0.bit == bit }) { pressed[pad.id] = (button.name, .now) }
++            else if let last = pressed[pad.id], last.at.timeIntervalSinceNow < -1 { pressed[pad.id] = nil }
++        }
++    }
++
++    var body: some View {
++        NavigationStack {
++            ScrollView {
++                VStack(spacing: 16) {
++                    statusCard
++                    ForEach(pads) { padCard($0) }
++                    guide
++                    tips
++                }
++                .frame(maxWidth: 560).padding(16).frame(maxWidth: .infinity)
++            }
++            .background(Color(white: 0.07).ignoresSafeArea())
++            .navigationTitle("Switch 2 controllers")
++            .navigationBarTitleDisplayMode(.inline)
++            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
++        }
++        .preferredColorScheme(.dark)
++        .task {
++            if gameMenuModel?.values["DM_SW2"] == "1" { start() }   // already turned on: no need to ask again
++            while !Task.isCancelled { poll(); try? await Task.sleep(for: .milliseconds(50)) }
++        }
++    }
++
++    // MARK: Status
++
++    private var statusText: (icon: String, tint: Color, title: String, detail: String) {
++        if unavailable { return ("exclamationmark.triangle.fill", .orange, "Bluetooth is not available", "This copy of the game was installed without Bluetooth support.") }
++        switch status {
++        case .off: return ("gamecontroller.fill", .blue, "Connect a controller", "iPhone asks once to use Bluetooth. Choose Allow.")
++        case .starting: return ("dot.radiowaves.left.and.right", .blue, "Turning on Bluetooth", "If iPhone asks to use Bluetooth, choose Allow.")
++        case .noBluetooth: return ("exclamationmark.triangle.fill", .orange, "Bluetooth is off", "Turn on Bluetooth in Control Center or Settings.")
++        case .denied: return ("lock.fill", .orange, "Bluetooth is not allowed", "Open Settings and turn on Bluetooth for this app.")
++        case .searching:
++            return pads.isEmpty ? ("dot.radiowaves.left.and.right", .blue, "Looking for a controller", "Hold the Sync button until the player lights sweep.")
++                : ("checkmark.circle.fill", .green, pads.count == 1 ? "Controller connected" : "\(pads.count) controllers connected", "Ready to play. To add another, hold its Sync button.")
++        case .connecting: return ("dot.radiowaves.left.and.right", .blue, "Connecting", "Controller found. Keep it near the iPhone.")
++        }
++    }
++
++    private var statusCard: some View {
++        let t = statusText
++        return VStack(spacing: 14) {
++            HStack(spacing: 14) {
++                Image(systemName: t.icon).font(.system(size: 22, weight: .semibold)).foregroundStyle(t.tint)
++                    .symbolEffect(.variableColor.iterative, isActive: t.icon == "dot.radiowaves.left.and.right")
++                    .frame(width: 48, height: 48).background(t.tint.opacity(0.16), in: .circle).accessibilityHidden(true)
++                VStack(alignment: .leading, spacing: 3) {
++                    Text(t.title).font(.headline)
++                    Text(t.detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
++                }
++                Spacer(minLength: 0)
++            }
++            .accessibilityElement(children: .combine)
++            if status == .off && !unavailable {
++                Button(action: start) { Text("Start pairing").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
++            } else if status == .denied {
++                Button { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } label: { Text("Open Settings").frame(maxWidth: .infinity) }
++                    .buttonStyle(.borderedProminent).controlSize(.large)
++            }
++        }
++        .card()
++    }
++
++    private func padCard(_ pad: PairedPad) -> some View {
++        HStack(spacing: 12) {
++            Image(systemName: "gamecontroller.fill").foregroundStyle(.green).accessibilityHidden(true)
++            Text(pad.name).font(.body.weight(.medium))
++            Spacer(minLength: 8)
++            if let button = pressed[pad.id]?.button {
++                Text(button).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 5).background(.green.opacity(0.25), in: .capsule)
++            } else {
++                Text("Press a button to test").font(.subheadline).foregroundStyle(.secondary)
++            }
++        }
++        .frame(minHeight: 30)
++        .card()
++    }
++
++    // MARK: Guide
++
++    private var guide: some View {
++        VStack(alignment: .leading, spacing: 18) {
++            Text("How to pair").font(.title3.weight(.semibold))
++            Picker("Controller", selection: $joycon) {
++                Text("Pro Controller 2").tag(false)
++                Text("Joy-Con 2").tag(true)
++            }
++            .pickerStyle(.segmented)
++            SyncDiagram(joycon: joycon)
++            step(1, "Keep the Switch 2 out of the way", "Turn the console off or move away from it, so the controller does not connect to the console.")
++            step(2, "Find the Sync button", joycon ? "Take the Joy-Con 2 off the console. Sync is the small button between SL and SR, on the edge that attaches to it."
++                                                   : "Sync is the small button on the top edge, next to the USB-C port.")
++            step(3, "Hold Sync", "Keep it pressed until the player lights sweep from side to side, then let go.")
++            step(4, joycon ? "Do the same on the other one" : "Wait for the lights to stop",
++                 joycon ? "Left and right join as one player. For one player each, hold SL and SR together on one Joy-Con 2." : "It connects by itself in a few seconds. Press a button to test it above.")
++        }
++        .frame(maxWidth: .infinity, alignment: .leading)
++        .card()
++    }
++
++    private func step(_ n: Int, _ title: String, _ detail: String) -> some View {
++        HStack(alignment: .top, spacing: 12) {
++            Text("\(n)").font(.subheadline.weight(.bold)).frame(width: 28, height: 28).background(.blue, in: .circle)
++            VStack(alignment: .leading, spacing: 3) {
++                Text(title).font(.body.weight(.semibold))
++                Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
++            }
++        }
++        .accessibilityElement(children: .combine)
++    }
++
++    private var tips: some View {
++        VStack(alignment: .leading, spacing: 12) {
++            Text("Good to know").font(.title3.weight(.semibold))
++            tip("arrow.clockwise", "iPhone does not remember Switch 2 controllers. Hold Sync again each time you open a game.")
++            tip("gamecontroller", "To use it on the Switch 2 again, attach the Joy-Con 2, or connect the Pro Controller 2 with a USB-C cable.")
++            tip("gearshape", "Any other controller, such as Xbox, PlayStation or the first Switch Pro Controller, pairs in iPhone Settings > Bluetooth.")
++        }
++        .frame(maxWidth: .infinity, alignment: .leading)
++        .card()
++    }
++
++    private func tip(_ icon: String, _ text: String) -> some View {
++        HStack(alignment: .top, spacing: 12) {
++            Image(systemName: icon).foregroundStyle(.blue).frame(width: 28).accessibilityHidden(true)
++            Text(text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
++        }
++    }
++}
++
++// The edge of the controller that has Sync, with Sync lit
++private struct SyncDiagram: View {
++    let joycon: Bool
++
++    var body: some View {
++        HStack(spacing: joycon ? 26 : 18) {
++            if joycon { key("SL") } else { key("L"); Spacer(minLength: 0); usb }
++            sync
++            if joycon { key("SR") } else { Spacer(minLength: 0); key("R") }
++        }
++        .padding(.horizontal, 22).frame(height: 64).frame(maxWidth: joycon ? 300 : .infinity)
++        .background(LinearGradient(colors: [Color(white: 0.28), Color(white: 0.17)], startPoint: .top, endPoint: .bottom), in: .rect(cornerRadius: joycon ? 14 : 32))
++        .overlay(RoundedRectangle(cornerRadius: joycon ? 14 : 32).strokeBorder(.white.opacity(0.12)))
++        .padding(.bottom, 30)   // room for the label under Sync
++        .frame(maxWidth: .infinity)
++        .accessibilityElement(children: .ignore)
++        .accessibilityLabel(joycon ? "Sync is between SL and SR on the edge that attaches to the console" : "Sync is on the top edge, next to the USB-C port")
++    }
++
++    private func key(_ name: String) -> some View {
++        Text(name).font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 54, height: 24).background(Color(white: 0.1), in: .capsule)
++    }
++    private var usb: some View {
++        Capsule().fill(.black).frame(width: 38, height: 14).overlay(Capsule().strokeBorder(Color(white: 0.5), lineWidth: 1.5))
++            .overlay { Text("USB-C").font(.caption2).foregroundStyle(.secondary).fixedSize().offset(y: 46) }
++    }
++    private var sync: some View {
++        Circle().fill(.blue).frame(width: 16, height: 16)
++            .background { Circle().fill(.blue.opacity(0.3)).frame(width: 34, height: 34) }
++            .overlay { Text("Sync").font(.caption.weight(.bold)).foregroundStyle(.blue).fixedSize().offset(y: 46) }
++    }
++}
++
++private extension View {
++    func card() -> some View { padding(16).background(Color(white: 0.13), in: .rect(cornerRadius: 18)) }
++}
++
++@_cdecl("dm_pairing_screen")
++public func presentPairingScreen() { presentOverGame { PairingScreen(done: $0) } }
 diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
-index 1da69f6f0..7d4bfe45f 100644
+index 1da69f6f..7d4bfe45 100644
 --- a/dm/ios/Sources/front_ios.m
 +++ b/dm/ios/Sources/front_ios.m
 @@ -405,6 +405,7 @@ bool dm_setting_live(const char *env, const char *value) {
@@ -964,7 +1285,7 @@ index 1da69f6f0..7d4bfe45f 100644
      if (!strcmp(env, "DM_SHOW_FPS")) { if (value) [g_root showFPS:atoi(value) != 0]; return true; }
      if (!strcmp(env, "DM_TOUCH_HAPTICS")) { if (value) dm_gamepad_touch_feedback(atoi(value) != 0); return true; }
 diff --git a/dm/ios/Sources/player_env.h b/dm/ios/Sources/player_env.h
-index 73171b848..142d73e8e 100644
+index 73171b84..142d73e8 100644
 --- a/dm/ios/Sources/player_env.h
 +++ b/dm/ios/Sources/player_env.h
 @@ -39,14 +39,15 @@ static inline int dm_player_diagnostic_key(const char *key) {
@@ -991,23 +1312,59 @@ index 73171b848..142d73e8e 100644
      };
      size_t lo = 0, hi = sizeof allowed / sizeof *allowed;
      while (lo < hi) {
+diff --git a/dm/ios/tests/duo/Sources/DuoHarnessRuntime.h b/dm/ios/tests/duo/Sources/DuoHarnessRuntime.h
+index 008ad354..76678dec 100644
+--- a/dm/ios/tests/duo/Sources/DuoHarnessRuntime.h
++++ b/dm/ios/tests/duo/Sources/DuoHarnessRuntime.h
+@@ -32,6 +32,7 @@ typedef struct {
+ } DuoHarnessState;
+ 
+ DuoHarnessInput duo_harness_input(void);
++void duo_harness_switch2(int status, bool pro, bool joycons);   // what the Switch 2 transport reports, A held on each pad
+ int duo_harness_audio_suspended(void);   // what front_ios.m last told the sound (dm_audio_suspend)
+ void dm_set_opmode(int mode);
+ int dm_opmode(void);
 diff --git a/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m b/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m
-index 7ab8e014e..d8f4a8e73 100644
+index 7ab8e014..2c532746 100644
 --- a/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m
 +++ b/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m
-@@ -100,6 +100,7 @@ uint32_t dm_player_npad(int player) { return player == 0 ? 0x20 : (uint32_t)play
+@@ -100,11 +100,22 @@ uint32_t dm_player_npad(int player) { return player == 0 ? 0x20 : (uint32_t)play
  
  static int g_opmode;   // handheld, until a test or the in-game menu docks it
  int dm_opmode(void) { return g_opmode; }
 +void dm_guest_set_speed(double speed) { (void)speed; }
  void dm_set_opmode(int mode) { g_opmode = mode; }
  void dm_joy_set(int player, int side, uint64_t buttons, int32_t sx, int32_t sy) { (void)player; (void)side; (void)buttons; (void)sx; (void)sy; }
++static int g_sw2_status; static s2_pad g_sw2_pro, g_sw2_joy, *g_sw2_pads;
++void duo_harness_switch2(int status, bool pro, bool joycons) {
++    g_sw2_status = status; g_sw2_pads = NULL;
++    memset(&g_sw2_pro, 0, sizeof g_sw2_pro); memset(&g_sw2_joy, 0, sizeof g_sw2_joy);
++    g_sw2_pro.st.pro.have = g_sw2_joy.st.left.have = g_sw2_joy.st.right.have = 1;
++    g_sw2_pro.st.pro.r.buttons = g_sw2_joy.st.right.r.buttons = S2_A;
++    if (joycons) { g_sw2_joy.next = g_sw2_pads; g_sw2_pads = &g_sw2_joy; }
++    if (pro) { g_sw2_pro.next = g_sw2_pads; g_sw2_pads = &g_sw2_pro; }
++}
  int dm_switch2_start(const dm_switch2_front *front) { (void)front; return 0; }
++int dm_switch2_status(void) { return g_sw2_status; }
+ void dm_switch2_active(int on) { (void)on; }
+-s2_pad *dm_switch2_pads(void) { return NULL; }
++s2_pad *dm_switch2_pads(void) { return g_sw2_pads; }
+ void dm_switch2_rumble(const dm_haptic_state *state) { (void)state; }
+ 
+ int front_ios_boot_ok(void) { return 1; }
 diff --git a/dm/ios/tests/duo/Tests/DuoHarnessTests.m b/dm/ios/tests/duo/Tests/DuoHarnessTests.m
-index 71b5ead53..2a8dde6b7 100644
+index 71b5ead5..9ad04935 100644
 --- a/dm/ios/tests/duo/Tests/DuoHarnessTests.m
 +++ b/dm/ios/tests/duo/Tests/DuoHarnessTests.m
-@@ -300,7 +300,7 @@ static void DuoRumbleSink(const dm_haptic_state *state) { gDuoRumble = state->mo
+@@ -13,6 +13,7 @@
+ #import "DmLayout.h"
+ #import "DmGameMenu.h"
+ #import "DuoHarnessRuntime.h"
++#include "pad_switch2_apple.h"
+ #import "DmRotation.h"
+ #include "dm_input.h"
+ #include "haptics_apple.h"
+@@ -300,7 +301,7 @@ static void DuoRumbleSink(const dm_haptic_state *state) { gDuoRumble = state->mo
      self.savedMenuPosition = [defaults objectForKey:@"DmMenuPosition"];
      [defaults removeObjectForKey:@"DmMenuPosition"];
      NSMutableDictionary *savedCustom = [NSMutableDictionary dictionary];
@@ -1016,7 +1373,7 @@ index 71b5ead53..2a8dde6b7 100644
          id val = [defaults objectForKey:key];
          if (val) savedCustom[key] = val;
          [defaults removeObjectForKey:key];
-@@ -318,7 +318,7 @@ static void DuoRumbleSink(const dm_haptic_state *state) { gDuoRumble = state->mo
+@@ -318,7 +319,7 @@ static void DuoRumbleSink(const dm_haptic_state *state) { gDuoRumble = state->mo
      else [defaults removeObjectForKey:@"DmPadLayout"];
      if (self.savedMenuPosition) [defaults setObject:self.savedMenuPosition forKey:@"DmMenuPosition"];
      else [defaults removeObjectForKey:@"DmMenuPosition"];
@@ -1025,7 +1382,7 @@ index 71b5ead53..2a8dde6b7 100644
          id val = self.savedPadCustom[key];
          if (val) [defaults setObject:val forKey:key];
          else [defaults removeObjectForKey:key];
-@@ -2688,7 +2688,7 @@ static void DuoRumbleSink(const dm_haptic_state *state) { gDuoRumble = state->mo
+@@ -2688,7 +2689,7 @@ static void DuoRumbleSink(const dm_haptic_state *state) { gDuoRumble = state->mo
      XCTAssertFalse(dm_pad_swap_face());
      XCTAssertTrue(dm_pad_control_shown(0) && dm_pad_control_shown(3));
      NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -1034,7 +1391,7 @@ index 71b5ead53..2a8dde6b7 100644
  
      // Malformed or legacy UserDefaults values are safely ignored.
      [defaults setObject:@YES forKey:@"DmPadScale"];
-@@ -3074,4 +3074,129 @@ static void *duo_invoke_exit_done(void *arg) {
+@@ -3074,4 +3075,151 @@ static void *duo_invoke_exit_done(void *arg) {
      }
  }
  
@@ -1155,6 +1512,28 @@ index 71b5ead53..2a8dde6b7 100644
 +    XCTAssertNotNil(window.rootViewController.presentedViewController);
 +    [window.rootViewController dismissViewControllerAnimated:NO completion:nil];
 +}
++- (void)testPairingScreenForScreenshots {
++    UIWindow *window = nil;
++    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) if ([scene isKindOfClass:UIWindowScene.class]) window = ((UIWindowScene *)scene).keyWindow ?: ((UIWindowScene *)scene).windows.firstObject;
++    XCTAssertNotNil(window);
++    const struct { const char *name; int status; bool pro, joycons; } states[] = {
++        {"pair-off", DM_SWITCH2_OFF, false, false}, {"pair-searching", DM_SWITCH2_SEARCHING, false, false}, {"pair-connecting", DM_SWITCH2_CONNECTING, false, false},
++        {"pair-denied", DM_SWITCH2_DENIED, false, false}, {"pair-connected", DM_SWITCH2_SEARCHING, true, true}};
++    for (size_t i = 0; i < sizeof states / sizeof *states; i++) {
++        duo_harness_switch2(states[i].status, states[i].pro, states[i].joycons);
++        dm_pairing_screen();
++        [self shoot:window name:@(states[i].name)];
++        XCTAssertNotNil(window.rootViewController.presentedViewController);
++        [window.rootViewController dismissViewControllerAnimated:NO completion:nil];
++        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
++    }
++    XCTAssertEqual(strcmp(dm_sw2_pad_name(0), "Pro Controller 2"), 0);
++    XCTAssertEqual(strcmp(dm_sw2_pad_name(1), "Joy-Con 2 pair"), 0);
++    XCTAssertTrue(dm_sw2_pad_name(2) == NULL);
++    XCTAssertEqual(dm_sw2_pad_pressed(1), 0);   // A
++    XCTAssertEqual(dm_sw2_pad_pressed(2), -1);
++    duo_harness_switch2(DM_SWITCH2_OFF, false, false);
++}
 +- (void)shoot:(UIWindow *)window name:(NSString *)name {
 +    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.5]];
 +    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
@@ -1165,19 +1544,20 @@ index 71b5ead53..2a8dde6b7 100644
 +
  @end
 diff --git a/dm/ios/tests/duo/project.yml b/dm/ios/tests/duo/project.yml
-index a5ae0cffc..041d38bcc 100644
+index a5ae0cff..e92edc1c 100644
 --- a/dm/ios/tests/duo/project.yml
 +++ b/dm/ios/tests/duo/project.yml
-@@ -14,6 +14,7 @@ targets:
+@@ -14,6 +14,8 @@ targets:
        - path: ../../../host/hle_swkbd.c
        - path: ../../Sources/DmHostingController.swift
        - path: ../../Sources/GameMenu.swift
 +      - path: ../../Sources/ControlsScreen.swift
++      - path: ../../Sources/PairingScreen.swift
        - path: ../../Sources/PrewarmUpload.swift
        - path: ../../Sources/LauncherSettings.swift
        - path: ../../Sources/DmGamepad.m
 diff --git a/dm/tools/tests/test_launcher_settings.py b/dm/tools/tests/test_launcher_settings.py
-index 219b6f7a1..e85f09560 100644
+index 219b6f7a..e85f0956 100644
 --- a/dm/tools/tests/test_launcher_settings.py
 +++ b/dm/tools/tests/test_launcher_settings.py
 @@ -216,7 +216,7 @@ class LauncherSettingsTests(unittest.TestCase):
@@ -1190,7 +1570,7 @@ index 219b6f7a1..e85f09560 100644
          self.assertEqual((menu['section'], menu['kind'], menu['default']), ('Controls', 'choice', 'dim'))
          self.assertEqual(menu['options'], [['dim', 'Dimmed'], ['fade', 'Auto-hide'], ['off', 'Off']])
 diff --git a/docs/env_switches.tsv b/docs/env_switches.tsv
-index e6fea0701..bd52ff835 100644
+index e6fea070..bd52ff83 100644
 --- a/docs/env_switches.tsv
 +++ b/docs/env_switches.tsv
 @@ -449,6 +449,7 @@ DM_SHARED_FONT_EXT	path	Font file served for shared-font type 5, the Nintendo ex
