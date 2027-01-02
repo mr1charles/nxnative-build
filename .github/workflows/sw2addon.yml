@@ -9,7 +9,10 @@ permissions:
 jobs:
   addon:
     if: github.actor == github.repository_owner
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix: {os: [macos-15, macos-15-intel]}   # whichever gets a Mac first
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
       run:
@@ -24,12 +27,12 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; xcodebuild -version
           self/sw2addon/build.sh "$PWD/up" "$PWD/out" iphoneos
       - uses: actions/upload-artifact@v4
-        with: {name: addon, path: out/Switch2Pairing.dylib}
+        with: {name: "addon-${{ matrix.os }}", path: out/Switch2Pairing.dylib}
       - name: Test in the simulator
         run: |
           self/sw2addon/build.sh "$PWD/up" "$PWD/sim" iphonesimulator
           A=$PWD/sim/Host.app; mkdir -p "$A/Frameworks" shots; cp self/sw2addon/test/Info.plist "$A/"; cp sim/Switch2Pairing.dylib "$A/Frameworks/"
-          xcrun --sdk iphonesimulator clang -fobjc-arc -g -target arm64-apple-ios26.0-simulator -Iup/dm/host -Iup/dm -Iup/dm/gfx -Iself/sw2addon self/sw2addon/test/Host.m sim/Switch2Pairing.dylib \
+          xcrun --sdk iphonesimulator clang -fobjc-arc -g -target $(uname -m)-apple-ios26.0-simulator -Iup/dm/host -Iup/dm -Iup/dm/gfx -Iself/sw2addon self/sw2addon/test/Host.m sim/Switch2Pairing.dylib \
             -framework UIKit -framework Foundation -framework CoreBluetooth -Wl,-rpath,@executable_path/Frameworks -o "$A/Host"
           codesign -fs - "$A/Frameworks/Switch2Pairing.dylib"; codesign -fs - "$A"
           DEV=$(xcrun simctl list devices available | grep -E 'iPhone 17( Pro)? \(' | head -1 | grep -oE '[0-9A-F-]{36}')
@@ -38,4 +41,4 @@ jobs:
           grep -q 'TEST PASSED' test.log
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: addon-shots, path: shots}
+        with: {name: "addon-shots-${{ matrix.os }}", path: shots}
