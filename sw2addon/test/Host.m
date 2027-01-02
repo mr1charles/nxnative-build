@@ -24,7 +24,9 @@ void dm_motion_clear_joy(int p, int s) { (void)p; (void)s; }
 static int g_attached;
 static int game_attach(s2_pad *p) { (void)p; g_attached++; return 1; }
 static int game_player(s2_pad *p) { (void)p; return g_attached ? 0 : -1; }
-static const dm_switch2_front g_s2front = {.attach = game_attach, .player = game_player};
+static uint64_t g_m; static int32_t g_st[4];
+static void game_read(s2_pad *p) { s2_pad_input(&p->st, &g_m, g_st); }
+static const dm_switch2_front g_s2front = {.read = game_read, .attach = game_attach, .player = game_player};
 
 @interface DmGamepad : UIView
 @end
@@ -94,6 +96,16 @@ static void run(void) {
     CHECK([[NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_SW2"] isEqual:@"1"]);
     CHECK([v menuNow].children.count == 2 && [[v menuNow].children[0].title containsString:@"Switch 2"]);
     spin(1.2); CHECK(all.count == 1);   // the once-a-second light write still runs
+    // 2 Players: a lone Joy-Con is a whole controller held sideways
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"sw2.twoPlayers"]; spin(0.5); CHECK(!g_joy && g_front.read != game_read);
+    s2_dev j = p->st.pro; s2_cal_default(&j.cal[0]); memset(&p->st, 0, sizeof p->st); j.r.lx = j.r.rx = 2048; j.r.ly = j.r.ry = 3200;   // stick up as held upright
+    j.r.buttons = S2_DOWN | S2_MINUS | S2_SL_L; p->st.left = j; g_front.read(p);
+    CHECK(g_m == (DM_BTN_A | DM_BTN_PLUS | DM_BTN_L) && g_st[0] < -25000 && abs(g_st[1]) < 3000 && p->st.left.have && !p->st.pro.have);
+    j.r.buttons = S2_X | S2_SR_R; memset(&p->st, 0, sizeof p->st); p->st.right = j; g_front.read(p);
+    CHECK(g_m == (DM_BTN_A | DM_BTN_R) && g_st[0] > 25000 && abs(g_st[1]) < 3000);
+    j.r.buttons = S2_A; p->st.right = j; g_front.read(p); CHECK(g_m == DM_BTN_B);
+    dm_sw2_hold(true); CHECK(!g_front.read); dm_sw2_hold(false); CHECK(g_front.read);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"sw2.twoPlayers"]; dm_sw2_share(false); g_front.read(p); CHECK(g_joy && g_m == DM_BTN_A);
     printf("TEST PASSED\n"); fflush(stdout); exit(0);
 }
 @interface Scene : UIResponder <UIWindowSceneDelegate>

@@ -9,6 +9,7 @@
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
 #include "pad_switch2_apple.h"
+#include "dm_input.h"
 #include "Addon.h"
 
 void dm_pairing_screen(void);   // PairingScreen.swift
@@ -21,6 +22,8 @@ static const dm_switch2_front *g_game_front;   // the game's own front end (DmGa
 static __strong CBCentralManager **g_central;
 static __strong id *g_delegate;
 static __strong NSMutableDictionary<NSUUID *, id> **g_sessions;
+static int *g_joy;   // the game shows each Joy-Con to its game on its own
+static void (*g_joy_attach)(int, uint32_t);
 static BOOL g_on, g_playing;   // pairing was turned on in this start; the game view exists
 
 static BOOL find_symbols(Class cls) {
@@ -36,15 +39,16 @@ static BOOL find_symbols(Class cls) {
     intptr_t slide = (intptr_t)h - (intptr_t)tx->vmaddr; const char *base = (const char *)(slide + le->vmaddr - le->fileoff);
     const struct nlist_64 *sy = (const void *)(base + st->symoff); const char *str = base + st->stroff;
     struct { const char *name; void **to; } want[] = {{"_dm_switch2_start", (void **)&g_start}, {"_dm_switch2_pads", (void **)&g_list}, {"_g_front", (void **)&g_front},
-        {"_g_central", (void **)(void *)&g_central}, {"_g_delegate", (void **)(void *)&g_delegate}, {"_g_sessions", (void **)(void *)&g_sessions}, {"_g_s2front", (void **)(void *)&g_game_front}};
-    int seen[7] = {0};
+        {"_g_central", (void **)(void *)&g_central}, {"_g_delegate", (void **)(void *)&g_delegate}, {"_g_sessions", (void **)(void *)&g_sessions}, {"_g_s2front", (void **)(void *)&g_game_front},
+        {"_g_joy", (void **)&g_joy}, {"_dm_joy_attach", (void **)&g_joy_attach}};
+    int seen[9] = {0};
     for (uint32_t i = 0; i < st->nsyms; i++) {
         if ((sy[i].n_type & N_STAB) || (sy[i].n_type & N_TYPE) != N_SECT || sy[i].n_un.n_strx >= st->strsize) continue;
         const char *n = str + sy[i].n_un.n_strx;
         if (!strcmp(n, "_dm_sw2_pair")) { SAY("this game has the pairing screen itself\n"); return NO; }
-        for (int k = 0; k < 7; k++) if (!strcmp(n, want[k].name)) { *want[k].to = (void *)(slide + sy[i].n_value); seen[k]++; }
+        for (int k = 0; k < 9; k++) if (!strcmp(n, want[k].name)) { *want[k].to = (void *)(slide + sy[i].n_value); seen[k]++; }
     }
-    for (int k = 0; k < 7; k++) if (seen[k] != 1) { SAY("%s found %d times: off\n", want[k].name, seen[k]); return NO; }   // twice: which one is not known
+    for (int k = 0; k < 9; k++) if (seen[k] != 1) { SAY("%s found %d times: off\n", want[k].name, seen[k]); return NO; }   // twice: which one is not known
     return YES;
 }
 
@@ -98,8 +102,40 @@ float dm_sw2_pad_axis(int i, int k) {
 // The game splits a pair when SL + SR are held and joins it when L + R are; here the same from the screen
 static NSString *const kTwo = @"sw2.twoPlayers";   // PairingScreen.swift saves it
 static BOOL two_players(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kTwo]; }
+// With 2 Players on, a Joy-Con 2 is a whole controller held sideways (rail up): most games never turn a lone Joy-Con themselves, and the left one has no A, so its player could
+// not confirm anything. A B X Y go by place, SL SR are L R, L/R and ZL/ZR are ZL ZR, - is +, and the stick is turned with it.
+static s2_dev sideways(const s2_dev *d, BOOL left) {
+    static const uint32_t L[][2] = {{S2_DOWN, S2_A}, {S2_LEFT, S2_B}, {S2_RIGHT, S2_X}, {S2_UP, S2_Y}, {S2_SL_L, S2_L}, {S2_SR_L, S2_R}, {S2_L, S2_ZL}, {S2_ZL, S2_ZR}, {S2_MINUS, S2_PLUS}, {S2_LSTICK, S2_LSTICK}, {S2_CAPTURE, S2_CAPTURE}},
+        R[][2] = {{S2_X, S2_A}, {S2_A, S2_B}, {S2_Y, S2_X}, {S2_B, S2_Y}, {S2_SL_R, S2_L}, {S2_SR_R, S2_R}, {S2_R, S2_ZL}, {S2_ZR, S2_ZR}, {S2_PLUS, S2_PLUS}, {S2_RSTICK, S2_LSTICK}, {S2_HOME, S2_HOME}};
+    s2_dev o = *d; const s2_cal c = d->cal[0]; s2_cal *n = &o.cal[0]; uint16_t x = left ? d->r.lx : d->r.rx, y = left ? d->r.ly : d->r.ry;
+    o.pid = S2_PID_PRO; o.r.buttons = 0;
+    for (int i = 0; i < 11; i++) if (d->r.buttons & (left ? L : R)[i][0]) o.r.buttons |= (left ? L : R)[i][1];
+    if (left) { o.r.lx = 4096 - y; n->cx = 4096 - c.cy; n->maxx = c.miny; n->minx = c.maxy; o.r.ly = x; n->cy = c.cx; n->maxy = c.maxx; n->miny = c.minx; }
+    else { o.r.lx = y; n->cx = c.cy; n->maxx = c.maxy; n->minx = c.miny; o.r.ly = 4096 - x; n->cy = 4096 - c.cx; n->maxy = c.minx; n->miny = c.maxx; }
+    o.r.rx = o.r.ry = 2048; s2_cal_default(&o.cal[1]);
+    return o;
+}
+static void (*g_read)(s2_pad *);
+static void turned_read(s2_pad *p) {
+    BOOL left = p->st.left.have;
+    if (!two_players() || p->st.pro.have || left == !!p->st.right.have) { g_read(p); return; }
+    s2_pad_state was = p->st;
+    p->st.pro = sideways(left ? &was.left : &was.right, left); p->st.left.have = p->st.right.have = 0;
+    g_read(p);
+    p->st = was;
+}
+static void whole_controllers(BOOL on) {
+    if (on && g_front->read && g_front->read != turned_read) { g_read = g_front->read; g_front->read = turned_read; }
+    const char *m = getenv("DM_PAD_MERGE"); int joy = !on && !(m && atoi(m)); if (*g_joy == joy) return;
+    for (s2_pad *p = g_list(); p; p = p->next) {
+        int pl = g_front->player ? g_front->player(p) : -1;
+        if (pl >= 0 && !p->st.pro.have) g_joy_attach(pl, on ? 0 : (p->st.left.have ? 1 : 0) | (p->st.right.have ? 2 : 0) | DM_JOY_2);
+    }
+    *g_joy = joy;
+}
 void dm_sw2_share(bool on) {
     id left = nil, right = nil;
+    whole_controllers(on);
     for (s2_pad *p = g_list(); p; p = p->next) if (!p->st.pro.have && p->st.left.have != p->st.right.have) p->alone = on;   // alone: the next Joy-Con starts a pad of its own
     for (id s in (*g_sessions).allValues) {
         s2_pad *p = ((s2_pad *(*)(id, SEL))objc_msgSend)(s, sel_registerName("pad")); if (!p || p->st.pro.have) continue;
@@ -146,6 +182,7 @@ static id pad_view_init(id self, SEL cmd, CGRect r) {
         }
         SAY("%lu controllers kept from the settings screen\n", (unsigned long)(asked.count - refused.count));
     }
+    if (two_players()) dm_sw2_share(true);
     UIButton *b = [self valueForKey:@"_menu"];
     if ([b isKindOfClass:UIButton.class] && b.menu) b.menu = [UIMenu menuWithTitle:b.menu.title children:[@[pair_action()] arrayByAddingObjectsFromArray:b.menu.children]];
     return self;

@@ -224,6 +224,7 @@ struct PairingScreen: View {
                 if status == .off && !unavailable { wideButton("Start Pairing", start) }
                 if status == .denied { wideButton("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } }
                 HStack(spacing: 0) { tab("1 Player", two, false, choose); tab("2 Players", two, true, choose) }.frame(maxWidth: 420)
+                if two { Text("Joy-Con 2: one per player, held sideways with the SL and SR buttons on top. The button on the right is A, the bottom one is B.").font(.footnote).foregroundStyle(Look.soft).multilineTextAlignment(.center).frame(maxWidth: 420) }
                 let slots = max(two ? 2 : 1, pads.count)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: wide ? max(2, min(4, slots)) : min(2, slots)), spacing: 10) {
                     ForEach(0..<slots, id: \.self) { slot($0) }
