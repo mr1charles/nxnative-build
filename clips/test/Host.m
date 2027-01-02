@@ -2,7 +2,9 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Clips.h"
-#define CHECK(x) do { if (!(x)) { printf("TEST FAILED: %s (line %d)\n", #x, __LINE__); fflush(stdout); exit(1); } } while (0)
+// The result also goes to a file: simctl can lose the last lines of an app that exits at once
+static void end_test(const char *s, int line) { printf("%s (line %d)\n", s, line); fflush(stdout); FILE *f = fopen([@(getenv("SHOT_DIR")) stringByAppendingPathComponent:@"result.txt"].UTF8String, "w"); if (f) { fprintf(f, "%s (line %d)\n", s, line); fclose(f); } sleep(1); exit(0); }
+#define CHECK(x) do { if (!(x)) end_test("TEST FAILED: " #x, __LINE__); } while (0)
 static void spin(double s) { [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
 @interface DmGamepad : UIView
 @end
@@ -51,7 +53,7 @@ static void run(void) {
     CHECK(g0 > 40 && g1 - g0 > 110 && g1 - g0 < 165);   // 30 seconds of getting brighter: the newest 30, in order
     UIButton *shown = nil; for (UIView *x in v.subviews) if ([x isKindOfClass:UIButton.class]) shown = (UIButton *)x;
     CHECK(shown && !shown.hidden && [shown.accessibilityLabel isEqual:@"Record clips"]);   // there before recording is on
-    [b reset]; CHECK(b.bytes == 0); printf("TEST PASSED\n"); fflush(stdout); exit(0);
+    [b reset]; CHECK(b.bytes == 0); end_test("TEST PASSED", __LINE__);
 }
 @interface App : UIResponder <UIApplicationDelegate>
 @end
