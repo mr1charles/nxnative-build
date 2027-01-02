@@ -56,6 +56,6 @@ static void run(void) {
 @interface App : UIResponder <UIApplicationDelegate>
 @end
 @implementation App
-- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o { (void)a; (void)o; [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer *t) { (void)t; run(); }];   // not from the main queue: it would be stuck until run() ends return YES; }
+- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o { (void)a; (void)o; [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer *t) { (void)t; run(); }]; return YES; }   // a timer, not the main queue: that would be stuck until run() ends
 @end
 int main(int c, char **v) { @autoreleasepool { return UIApplicationMain(c, v, nil, @"App"); } }
