@@ -71,7 +71,14 @@ static void run(void) {
     CHECK(g_win.rootViewController.presentedViewController && g_front.blocked && g_front.blocked() && !g_front.read);   // presses stay out of the game
     s.pad->st.pro.r.buttons = S2_A | S2_ZL | S2_UP; dm_pairing_test_page(0); shot(@"addon-tester");
     s.pad->st.pro.have = 0; s.pad->st.left = s.pad->st.right = s.pad->st.pro; s.pad->st.left.have = s.pad->st.right.have = 1; spin(0.3); dm_pairing_test_page(0); shot(@"addon-tester-joycon");
-    CHECK(dm_sw2_pad_kind(0) == 1); s.pad->st.left.have = s.pad->st.right.have = 0; s.pad->st.pro.have = 1;
+    CHECK(dm_sw2_pad_kind(0) == 1); 
+    // two players share a pair, then play as one again
+    S2Session *rs = [[S2Session alloc] initWith:(CBPeripheral *)nil pid:S2_PID_JOYCON_R use:S2_ADV_TAKE], *ls = [[S2Session alloc] initWith:(CBPeripheral *)nil pid:S2_PID_JOYCON_L use:S2_ADV_TAKE];
+    s2_pad *keep = s.pad; id key = g_sessions.allKeys[0]; [g_sessions removeAllObjects]; rs.pad = ls.pad = keep; g_sessions[[NSUUID UUID]] = rs; g_sessions[[NSUUID UUID]] = ls;
+    dm_sw2_share(true); CHECK(dm_sw2_pad_kind(0) == 3 && dm_sw2_pad_kind(1) == 2 && dm_sw2_pad_player(0) == 1 && dm_sw2_pad_player(1) == 0 && dm_sw2_pad_kind(2) == -1);
+    spin(0.3); shot(@"addon-two-players"); dm_sw2_share(false); CHECK(dm_sw2_pad_kind(0) == 1 && dm_sw2_pad_kind(1) == -1);
+    [g_sessions removeAllObjects]; g_sessions[key] = s; rs.pad = ls.pad = NULL;
+    s.pad->st.left.have = s.pad->st.right.have = 0; s.pad->st.pro.have = 1;
     [g_win.rootViewController dismissViewControllerAnimated:NO completion:nil]; spin(0.5); CHECK(!g_front.blocked && !g_front.read);
     // Play: the settings screen saves its older choice, then the game view starts the Bluetooth code again
     setenv("DM_SW2", "0", 1);

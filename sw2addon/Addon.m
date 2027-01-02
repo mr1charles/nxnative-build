@@ -78,7 +78,11 @@ const char *dm_sw2_pad_name(int i) {
     return d->st.left.have && d->st.right.have ? "Joy-Con 2 pair" : d->st.left.have ? "Joy-Con 2 (left)" : "Joy-Con 2 (right)";
 }
 int dm_sw2_pad_kind(int i) { s2_pad *d = pad_at(i); return !d ? -1 : d->st.pro.have ? 0 : d->st.left.have && d->st.right.have ? 1 : d->st.left.have ? 2 : 3; }
-int dm_sw2_pad_player(int i) { s2_pad *d = pad_at(i); return d && g_front->player ? g_front->player(d) : -1; }
+static int older(s2_pad *d) { int n = 0; while (d && (d = d->next)) n++; return n; }   // new pads go to the front of the list
+int dm_sw2_pad_player(int i) {   // before the game starts: the number it will get, first connected first
+    s2_pad *d = pad_at(i); int p = d && g_front->player ? g_front->player(d) : -1;
+    return p >= 0 ? p : older(d);
+}
 // Each controller as it is held upright: every button with its own bit (S2_A...), sticks -1..1 with y up
 uint32_t dm_sw2_pad_buttons(int i) {
     s2_pad *d = pad_at(i); if (!d) return 0;
@@ -90,6 +94,17 @@ float dm_sw2_pad_axis(int i, int k) {
     float x = 0, y = 0;
     if (k < 2) s2_cal_apply(&v->cal[0], v->r.lx, v->r.ly, &x, &y); else s2_cal_apply(&v->cal[v == &d->st.pro], v->r.rx, v->r.ry, &x, &y);
     return k & 1 ? y : x;
+}
+// The game splits a pair when SL + SR are held and joins it when L + R are; here the same from the screen
+void dm_sw2_share(bool on) {
+    id left = nil, right = nil;
+    for (id s in (*g_sessions).allValues) {
+        s2_pad *p = ((s2_pad *(*)(id, SEL))objc_msgSend)(s, sel_registerName("pad")); if (!p || p->st.pro.have) continue;
+        BOOL pair = p->st.left.have && p->st.right.have, r = [[s valueForKey:@"pid"] intValue] == S2_PID_JOYCON_R;
+        if (on && pair && r && [s respondsToSelector:sel_registerName("leavePair")]) { ((void (*)(id, SEL))objc_msgSend)(s, sel_registerName("leavePair")); return; }
+        if (!on && !pair) { if (r) right = right ?: s; else left = left ?: s; }
+    }
+    if (left && right && [right respondsToSelector:sel_registerName("joinPadOf:")]) ((void (*)(id, SEL, id))objc_msgSend)(right, sel_registerName("joinPadOf:"), left);
 }
 // While the screen is open its button presses stay out of the game behind it
 static void (*g_held_read)(s2_pad *); static int (*g_held_blocked)(void); static BOOL g_held;
@@ -114,8 +129,10 @@ static id pad_view_init(id self, SEL cmd, CGRect r) {
         (*g_central).delegate = nil;   // the new one never scans
         *g_central = central; *g_delegate = delegate; *g_sessions = sessions;
         NSMutableSet *asked = [NSMutableSet new], *refused = [NSMutableSet new];   // a pair of Joy-Cons is two sessions on one pad
-        for (id s in sessions.allValues) {
-            s2_pad *p = ((s2_pad *(*)(id, SEL))objc_msgSend)(s, sel_registerName("pad")); if (!p) continue;
+        s2_pad *(*pad_of)(id, SEL) = (s2_pad *(*)(id, SEL))objc_msgSend; SEL pad = sel_registerName("pad");
+        NSArray *first = [sessions.allValues sortedArrayUsingComparator:^NSComparisonResult(id a, id b) { return [@(older(pad_of(a, pad))) compare:@(older(pad_of(b, pad)))]; }];
+        for (id s in first) {
+            s2_pad *p = pad_of(s, pad); if (!p) continue;
             NSValue *v = [NSValue valueWithPointer:p];
             if (![asked containsObject:v]) { [asked addObject:v]; if (!g_front->attach(p)) [refused addObject:v]; }
             if ([refused containsObject:v]) ((void (*)(id, SEL, NSString *))objc_msgSend)(s, sel_registerName("fail:"), @"all players are taken");

@@ -110,6 +110,7 @@ struct PairingScreen: View {
     @State private var tested: [Int: UInt32] = [:]
     @State private var testing = false
     @State private var chosen = 0
+    @AppStorage("sw2.twoPlayers") private var two = false
     @State private var joycon = false
     @State private var unavailable = false
     @State private var pulse = false
@@ -126,12 +127,19 @@ struct PairingScreen: View {
         var list: [Pad] = []
         while let name = dm_sw2_pad_name(Int32(list.count)) {
             let i = Int32(list.count), p = Int(dm_sw2_pad_player(i))
-            list.append(Pad(id: list.count, kind: Int(dm_sw2_pad_kind(i)), player: p < 0 ? list.count : p, name: String(cString: name), buttons: dm_sw2_pad_buttons(i), axis: (0..<4).map { CGFloat(dm_sw2_pad_axis(i, $0)) }))
+            list.append(Pad(id: list.count, kind: Int(dm_sw2_pad_kind(i)), player: p, name: String(cString: name), buttons: dm_sw2_pad_buttons(i), axis: (0..<4).map { CGFloat(dm_sw2_pad_axis(i, $0)) }))
         }
+        list = list.sorted { $0.player < $1.player }.enumerated().map { Pad(id: $0, kind: $1.kind, player: $1.player, name: $1.name, buttons: $1.buttons, axis: $1.axis) }
         if list.map(\.kind) != pads.map(\.kind) { tested = [:]; chosen = min(chosen, max(0, list.count - 1)) }
         if list.isEmpty && testing { testing = false }
         for p in list where testing && p.buttons & ~(tested[p.id] ?? 0) != 0 { tested[p.id, default: 0] |= p.buttons }
         if list != pads { pads = list }
+        if two && list.contains(where: { $0.kind == 1 }) { dm_sw2_share(true) }   // also a pair that connects later
+    }
+    private func choose(_ v: Bool) {
+        two = v; dm_sw2_share(v)
+        if v { setenv("DM_PAD_MERGE", "0", 1); UserDefaults.standard.set("0", forKey: "launcher.DM_PAD_MERGE") }   // every controller its own player
+        poll()
     }
 
     var body: some View {
@@ -201,6 +209,8 @@ struct PairingScreen: View {
         case .noBluetooth: return ("Bluetooth is off.", "Turn it on in Control Center or Settings.")
         case .denied: return ("Bluetooth is not allowed.", "Open Settings and turn on Bluetooth for this app.")
         case .connecting: return ("Connecting…", "Keep the controller near the iPhone.")
+        case .searching where two && pads.count == 1: return ("Player 1 is ready.", "Player 2: hold the SYNC button on your controller, or on the other Joy-Con 2.")
+        case .searching where two && pads.count > 1: return ("Both players are ready.", "Choose the two-player mode in the game.")
         case .searching: return pads.isEmpty ? ("Hold the SYNC button on the controller\nyou want to use.", "Let go when its player lights sweep from side to side.") : ("Ready to play.", "To add another controller, hold its SYNC button.")
         }
     }
@@ -213,9 +223,11 @@ struct PairingScreen: View {
                 }.multilineTextAlignment(.center).padding(.top, 20).accessibilityElement(children: .combine)
                 if status == .off && !unavailable { wideButton("Start Pairing", start) }
                 if status == .denied { wideButton("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: wide ? 4 : 2), spacing: 10) {
-                    ForEach(0..<max(4, pads.count), id: \.self) { slot($0) }
-                }
+                HStack(spacing: 0) { tab("1 Player", two, false, choose); tab("2 Players", two, true, choose) }.frame(maxWidth: 420)
+                let slots = max(two ? 2 : 1, pads.count)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: wide ? max(2, min(4, slots)) : min(2, slots)), spacing: 10) {
+                    ForEach(0..<slots, id: \.self) { slot($0) }
+                }.frame(maxWidth: slots == 1 ? 340 : .infinity)
                 guide
             }.padding(.horizontal, 20).padding(.bottom, 24).frame(maxWidth: 900).frame(maxWidth: .infinity)
         }
@@ -230,7 +242,7 @@ struct PairingScreen: View {
             if pads.indices.contains(i) {
                 Lights(player: pads[i].player)
                 ControllerArt(pad: pads[i], marks: false)
-                Text(pads[i].name).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                Text("P\(pads[i].player + 1)  \(pads[i].name)").font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
             } else {
                 Lights(player: nil)
                 Image(systemName: next ? "dot.radiowaves.left.and.right" : "gamecontroller").font(.system(size: 30)).foregroundStyle(next ? Look.light : Color(white: 0.42)).opacity(next && pulse ? 0.35 : 1)
@@ -247,22 +259,22 @@ struct PairingScreen: View {
 
     private var guide: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 0) { tab("Pro Controller 2", false); tab("Joy-Con 2", true) }
+            HStack(spacing: 0) { tab("Pro Controller 2", joycon, false) { joycon = $0 }; tab("Joy-Con 2", joycon, true) { joycon = $0 } }
             SyncDiagram(joycon: joycon)
             step(1, "Turn the Switch 2 off or move away from it, so the controller does not connect to it.")
             step(2, joycon ? "Take the Joy-Con 2 off the console. SYNC is between SL and SR, on the edge that attaches to it." : "SYNC is the small button on the top edge, next to the USB-C port.")
             step(3, "Hold SYNC until the player lights sweep from side to side, then let go.")
-            step(4, joycon ? "Do the same on the other one. For one player each, hold SL and SR together on one Joy-Con 2." : "It connects by itself in a few seconds.")
+            step(4, joycon ? "Do the same on the other one. With 2 Players on, each player gets one Joy-Con 2, held sideways." : "It connects by itself in a few seconds.")
             Rectangle().fill(Color(white: 0.4)).frame(height: 1)
             Text("iPhone does not remember Switch 2 controllers: hold SYNC again each time you open a game. To use one on the Switch 2 again, attach the Joy-Con 2, or connect the Pro Controller 2 with a USB-C cable.")
                 .font(.footnote).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(Look.panel, in: .rect(cornerRadius: 8))
     }
-    private func tab(_ text: String, _ v: Bool) -> some View {
-        Button { joycon = v } label: {
-            VStack(spacing: 6) { Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(joycon == v ? Look.light : .white); Rectangle().fill(joycon == v ? Look.light : Color(white: 0.4)).frame(height: joycon == v ? 3 : 1).frame(height: 3) }
+    private func tab(_ text: String, _ now: Bool, _ v: Bool, _ pick: @escaping (Bool) -> Void) -> some View {
+        Button { pick(v) } label: {
+            VStack(spacing: 6) { Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(now == v ? Look.light : .white); Rectangle().fill(now == v ? Look.light : Color(white: 0.4)).frame(height: now == v ? 3 : 1).frame(height: 3) }
                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
-        }.buttonStyle(.plain).accessibilityAddTraits(joycon == v ? .isSelected : [])
+        }.buttonStyle(.plain).accessibilityAddTraits(now == v ? .isSelected : [])
     }
     private func step(_ n: Int, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) { Text("\(n)").font(.headline).foregroundStyle(Look.light).frame(width: 16); Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true) }.accessibilityElement(children: .combine)
