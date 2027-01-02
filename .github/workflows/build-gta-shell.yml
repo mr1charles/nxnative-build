@@ -53,6 +53,14 @@ jobs:
           # the archive has the submodules' files but no .git: check for the folder only
           sed -i '' 's#/${submodule}/.git"#/${submodule}"#' "$G/rexglue-sdk/thirdparty/CMakeLists.txt"
           echo "G=$G" >> "$GITHUB_ENV"
+      - name: Assistant library (Apple's on-device model, needs the iOS 26 SDK)
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); echo "$X"; mkdir -p "$RUNNER_TEMP/o"
+          DEVELOPER_DIR="$X/Contents/Developer" xcrun --sdk iphoneos swiftc -O -emit-library -module-name gtavai \
+            -target arm64-apple-ios17.0 -Xlinker -install_name -Xlinker @rpath/libgtavai.dylib \
+            "$GITHUB_WORKSPACE/patches/gtavai.swift" -o "$RUNNER_TEMP/o/libgtavai.dylib"
+          nm -gU "$RUNNER_TEMP/o/libgtavai.dylib" | grep _gtav_ai_ask
+          otool -l "$RUNNER_TEMP/o/libgtavai.dylib" | grep -B1 -A4 WEAK_DYLIB | grep FoundationModels
       - name: SDK runtime
         run: |
           cd "$G/rexglue-sdk"

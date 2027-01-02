@@ -454,3 +454,148 @@ ImDrawData* Frame(uint32_t w,'''),
 ('  if (!g_open && !touch_overlay && !pending_shaders && notice.empty()) return nullptr;','  if (!g_open && !touch_overlay && !pending_shaders && !g_preparing && notice.empty()) return nullptr;'),
 ('  if (pending_shaders) {\n','  if (pending_shaders && !g_preparing) {\n'),
 ])
+
+# The assistant: an "AI" button opens one line to type in; the phone's own model (libgtavai.dylib, gtavai.swift) turns the
+# request into the commands of cheats/rules.txt, or the mod's word list does (cheats/main.lua, understand).
+chaos=(here/'lib/chaos_effects.lua').read_text(); rules=(here/'rules.txt').read_text(); assert ')MOD"' not in chaos+rules
+edit('menu.h',[('void OpenCheats();','void OpenAsk();     // the assistant\'s line (touch_controls.cpp)\nvoid OpenCheats();')])
+edit('touch_controls.cpp',[
+('enum Kind { kButton, kTrigger, kMenu, kDpad, kCheats };','enum Kind { kButton, kTrigger, kMenu, kDpad, kCheats, kAsk };'),
+('    {"Cheat", kCheats, 0, false, 0.0f, 0.05f, 0.036f},  // the cheats panel (right of Start)\n',
+ '    {"Cheat", kCheats, 0, false, 0.0f, 0.05f, 0.036f},  // the cheats panel (right of Start)\n    {"AI", kAsk, 0, false, 0.0f, 0.05f, 0.036f},  // ask the assistant (right of Cheat)\n'),
+('  if (c.kind == kCheats) return w * 0.5f + 0.30f * s * h;\n','  if (c.kind == kCheats) return w * 0.5f + 0.30f * s * h;\n  if (c.kind == kAsk) return w * 0.5f + 0.45f * s * h;\n'),
+('    if (!g_editing && f.owner >= 0 && kControls[f.owner].kind == kCheats) {\n','''    if (!g_editing && f.owner >= 0 && kControls[f.owner].kind == kAsk) {
+      menu::OpenAsk();
+      return true;
+    }
+    if (!g_editing && f.owner >= 0 && kControls[f.owner].kind == kCheats) {
+'''),
+])
+edit('menu.cpp',[
+('void InstallCheats() {\n','const char kCheatsChaos[] = R"MOD('+chaos+')MOD";\nconst char kAskRules[] = R"MOD('+rules+''')MOD";
+void InstallCheats() {
+'''),
+('  std::filesystem::create_directories(dir, ec);\n  for (const auto& [name, want] : {std::pair{"mod.ini", kCheatsIni}, std::pair{"main.lua", kCheatsLua}}) {\n',
+ '  std::filesystem::create_directories(dir / "lib", ec);\n  for (const auto& [name, want] : {std::pair{"mod.ini", std::string(kCheatsIni)}, std::pair{"main.lua", std::string(kCheatsLua)},\n                                   std::pair{"lib/chaos_effects.lua", std::string(kCheatsChaos)}}) {\n'),
+('void BuildCheats() {\n','''// --- the assistant ---
+std::atomic<uint32_t> g_ask_id{0};  // the request being answered (0: none); whoever clears it answers it
+std::mutex g_ask_mutex;
+std::string g_ask_text;  // that request
+bool g_ask = false, g_ask_focus = false;
+char g_ask_input[200] = "";
+
+// What goes into the line of Lua: letters, digits, '_' and single spaces.
+std::string PlainWords(const std::string& text) {
+  std::string out;
+  for (unsigned char c : text) {
+    if (c < 128 && (std::isalnum(c) || c == '_')) out += char(c);
+    else if (c != '\\'' && c < 128 && !out.empty() && out.back() != ' ') out += ' ';
+  }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out.substr(0, 200);
+}
+
+// `answer`: the model's command lines; null: it could not answer, the mod's word list takes the request.
+void AskDone(uint32_t id, const char* answer, const char* why) {
+  if (!id || !g_ask_id.compare_exchange_strong(id, 0)) return;  // (the time limit was first)
+  std::string shown;
+  int sent = 0;
+  if (answer) {
+    std::istringstream in(answer);
+    for (std::string line; std::getline(in, line) && sent < 8;) {
+      if (line.rfind("say ", 0) == 0) {
+        shown = line.substr(4, 160);
+        sent++;
+        continue;
+      }
+      line = PlainWords(line);
+      if (line.empty()) continue;
+      Cheat(line);
+      shown += (shown.empty() ? "AI: " : ", ") + line;
+      sent++;
+    }
+  }
+  REXLOG_INFO("[native] assistant: {}", answer ? shown : std::string("word list (") + (why ? why : "") + ")");
+  if (!sent) {
+    std::lock_guard lock(g_ask_mutex);
+    Cheat("text " + PlainWords(g_ask_text));
+    shown = "OK (simple mode)";
+  }
+  SetNotice(shown, 4.0);
+}
+
+using AskFn = void (*)(uint32_t, const char*, const char*, void (*)(uint32_t, const char*, const char*));
+AskFn AskModel() {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  static const AskFn fn = [] {
+    char exe[4096];
+    uint32_t size = sizeof(exe);
+    if (_NSGetExecutablePath(exe, &size) != 0) return AskFn(nullptr);
+    void* lib = dlopen((std::filesystem::path(exe).parent_path() / "libgtavai.dylib").c_str(), RTLD_NOW);
+    if (!lib) REXLOG_WARN("[native] assistant: no model library: {}", dlerror());
+    return lib ? AskFn(dlsym(lib, "gtav_ai_ask")) : AskFn(nullptr);
+  }();
+  return fn;
+#else
+  return nullptr;
+#endif
+}
+
+void Ask(const std::string& request) {
+  static uint32_t last = 0;
+  const uint32_t id = ++last;
+  {
+    std::lock_guard lock(g_ask_mutex);
+    g_ask_text = request;
+  }
+  g_ask_id = id;
+  SetNotice("Thinking...", 15.0);
+  const AskFn model = AskModel();
+  if (!model) return AskDone(id, nullptr, "no model");
+  std::thread([id] {  // the game does not wait, and the request is never lost
+    std::this_thread::sleep_for(std::chrono::seconds(15));
+    AskDone(id, nullptr, "no answer in 15 s");
+  }).detach();
+  model(id, request.c_str(), kAskRules, AskDone);
+}
+
+void BuildAsk() {
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.02f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+  ImGui::SetNextWindowSize(ImVec2(std::min(display.x * 0.8f, 760.0f * g_scale), 0.0f), ImGuiCond_Always);
+  ImGui::Begin("Ask", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+  const float button = 90.0f * g_scale, gap = ImGui::GetStyle().ItemSpacing.x;
+  ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 2 * (button + gap));
+  if (std::exchange(g_ask_focus, false)) ImGui::SetKeyboardFocusHere();
+  bool send = ImGui::InputTextWithHint("##ask", "Ask for anything, e.g. put me on a platform high up", g_ask_input,
+                                       sizeof(g_ask_input), ImGuiInputTextFlags_EnterReturnsTrue);
+  ImGui::SameLine();
+  send |= ImGui::Button("Do it", ImVec2(button, 0.0f));
+  ImGui::SameLine();
+  if (ImGui::Button("Close", ImVec2(button, 0.0f))) g_open = false;
+  ImGui::End();
+  if (send && g_ask_input[0]) {
+    Ask(g_ask_input);
+    g_ask_input[0] = 0;
+    g_open = false;
+  }
+}
+
+void BuildCheats() {
+'''),
+('  if (g_cheats) return BuildCheats();\n','  if (g_ask) return BuildAsk();\n  if (g_cheats) return BuildCheats();\n'),
+('void OpenCheats() {\n','''void OpenAsk() {
+  {
+    std::lock_guard lock(g_input_mutex);
+    g_input.clear();
+  }
+  g_ask = g_ask_focus = true;
+  g_open = true;
+}
+void OpenCheats() {
+  g_ask = false;
+'''),
+('  if (!g_open) g_cheats = false;\n','  if (!g_open) g_cheats = g_ask = false;\n'),
+('#include <cmath>\n','#include <cmath>\n#include <cctype>\n#include <sstream>\n#include <thread>\n#include <utility>\n#ifdef __APPLE__\n#include <TargetConditionals.h>\n#include <dlfcn.h>\n#include <mach-o/dyld.h>\n#endif\n'),
+])
