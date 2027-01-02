@@ -1,13 +1,6 @@
-// What PairingScreen.swift uses from the app, for the add-on build (the app's own copies are in ControlsScreen.swift and LauncherSettings.swift)
+// What PairingScreen.swift uses from the app, for the add-on build (the app's own copies are in LauncherSettings.swift)
 import SwiftUI
 import UIKit
-
-enum ControlsScreen {   // DM_BTN_* bit numbers
-    static let buttons: [(bit: Int32, name: String)] = [
-        (0, "A"), (1, "B"), (2, "X"), (3, "Y"), (6, "L"), (7, "R"), (8, "ZL"), (9, "ZR"), (10, "Plus"), (11, "Minus"), (4, "Left stick press"), (5, "Right stick press"),
-        (13, "D-pad up"), (15, "D-pad down"), (12, "D-pad left"), (14, "D-pad right"),
-    ]
-}
 
 struct SavedSetting { let env: String }
 struct SavedSettings {   // the "Switch 2 controllers" choice as the game's settings screen saves it
@@ -24,6 +17,7 @@ func presentOverGame<V: View>(_ content: (@escaping () -> Void) -> V) {
     weak var shown: UIViewController?
     let screen = UIHostingController(rootView: content { shown?.dismiss(animated: true) })
     screen.overrideUserInterfaceStyle = .dark
+    screen.modalPresentationStyle = .fullScreen
     shown = screen
     top.present(screen, animated: true)
 }

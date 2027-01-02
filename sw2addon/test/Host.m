@@ -3,6 +3,7 @@
 #include "pad_switch2_apple.m"
 #include "Addon.h"
 void dm_pairing_screen(void);
+void dm_pairing_test_page(int pad);   // opens the tester, for the pictures
 uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 uint32_t dm_player_npad(int p) { return (uint32_t)p; }
 uint32_t dm_joy_npad(int p, int s) { (void)s; return (uint32_t)p; }
@@ -63,11 +64,15 @@ static void run(void) {
     S2Session *s = [[S2Session alloc] initWith:(CBPeripheral *)nil pid:S2_PID_PRO use:S2_ADV_TAKE];
     g_sessions[[NSUUID UUID]] = s; [s attachPad];
     CHECK(dm_sw2_pad_name(0) && !strcmp(dm_sw2_pad_name(0), "Pro Controller 2") && !dm_sw2_pad_name(1));
-    CHECK(s2_player(s.pad) == -1 && dm_sw2_pad_pressed(0) == -1);
-    s.pad->st.pro.r.buttons = S2_A; CHECK(dm_sw2_pad_pressed(0) == 0);
+    CHECK(s2_player(s.pad) == -1 && dm_sw2_pad_buttons(0) == 0 && dm_sw2_pad_kind(0) == 0 && dm_sw2_pad_kind(1) == -1);
+    s.pad->st.pro.r.buttons = S2_A; CHECK(dm_sw2_pad_buttons(0) == S2_A);
+    s.pad->st.pro.r.lx = 3400; s.pad->st.pro.r.ly = 2048; s.pad->st.pro.r.rx = s.pad->st.pro.r.ry = 2048; CHECK(dm_sw2_pad_axis(0, 0) > 0.5 && fabsf(dm_sw2_pad_axis(0, 1)) < 0.1 && fabsf(dm_sw2_pad_axis(0, 2)) < 0.1);
     dm_pairing_screen(); shot(@"addon-pairing");
-    CHECK(g_win.rootViewController.presentedViewController);
-    [g_win.rootViewController dismissViewControllerAnimated:NO completion:nil]; spin(0.5);
+    CHECK(g_win.rootViewController.presentedViewController && g_front.blocked && g_front.blocked() && !g_front.read);   // presses stay out of the game
+    s.pad->st.pro.r.buttons = S2_A | S2_ZL | S2_UP; dm_pairing_test_page(0); shot(@"addon-tester");
+    s.pad->st.pro.have = 0; s.pad->st.left = s.pad->st.right = s.pad->st.pro; s.pad->st.left.have = s.pad->st.right.have = 1; spin(0.3); dm_pairing_test_page(0); shot(@"addon-tester-joycon");
+    CHECK(dm_sw2_pad_kind(0) == 1); s.pad->st.left.have = s.pad->st.right.have = 0; s.pad->st.pro.have = 1;
+    [g_win.rootViewController dismissViewControllerAnimated:NO completion:nil]; spin(0.5); CHECK(!g_front.blocked && !g_front.read);
     // Play: the settings screen saves its older choice, then the game view starts the Bluetooth code again
     setenv("DM_SW2", "0", 1);
     CBCentralManager *c = g_central; NSMutableDictionary *all = g_sessions; s2_pad *p = s.pad;

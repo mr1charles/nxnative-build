@@ -77,10 +77,26 @@ const char *dm_sw2_pad_name(int i) {
     if (d->st.pro.have) return "Pro Controller 2";
     return d->st.left.have && d->st.right.have ? "Joy-Con 2 pair" : d->st.left.have ? "Joy-Con 2 (left)" : "Joy-Con 2 (right)";
 }
-int dm_sw2_pad_pressed(int i) {
-    s2_pad *d = pad_at(i); uint64_t m; int32_t st[4];
-    if (!d || !s2_pad_input(&d->st, &m, st) || !(m & 0xFFFF)) return -1;
-    return __builtin_ctzll(m);
+int dm_sw2_pad_kind(int i) { s2_pad *d = pad_at(i); return !d ? -1 : d->st.pro.have ? 0 : d->st.left.have && d->st.right.have ? 1 : d->st.left.have ? 2 : 3; }
+int dm_sw2_pad_player(int i) { s2_pad *d = pad_at(i); return d && g_front->player ? g_front->player(d) : -1; }
+// Each controller as it is held upright: every button with its own bit (S2_A...), sticks -1..1 with y up
+uint32_t dm_sw2_pad_buttons(int i) {
+    s2_pad *d = pad_at(i); if (!d) return 0;
+    return (d->st.pro.have ? d->st.pro.r.buttons : 0) | (d->st.left.have ? d->st.left.r.buttons : 0) | (d->st.right.have ? d->st.right.r.buttons : 0);
+}
+float dm_sw2_pad_axis(int i, int k) {
+    s2_pad *d = pad_at(i); if (!d) return 0;
+    const s2_dev *v = d->st.pro.have ? &d->st.pro : k < 2 ? &d->st.left : &d->st.right; if (!v->have) return 0;
+    float x = 0, y = 0;
+    if (k < 2) s2_cal_apply(&v->cal[0], v->r.lx, v->r.ly, &x, &y); else s2_cal_apply(&v->cal[v == &d->st.pro], v->r.rx, v->r.ry, &x, &y);
+    return k & 1 ? y : x;
+}
+// While the screen is open its button presses stay out of the game behind it
+static void (*g_held_read)(s2_pad *); static int (*g_held_blocked)(void); static BOOL g_held;
+static int held_blocked(void) { return 1; }
+void dm_sw2_hold(bool on) {
+    if (on && !g_held) { g_held_read = g_front->read; g_held_blocked = g_front->blocked; g_front->read = NULL; g_front->blocked = held_blocked; g_held = YES; }
+    else if (!on && g_held) { g_held = NO; if (g_front->blocked == held_blocked) { g_front->read = g_held_read; g_front->blocked = g_held_blocked; } }   // else: the game put its own in
 }
 
 static UIAction *pair_action(void) {

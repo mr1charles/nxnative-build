@@ -1,168 +1,302 @@
-// The Switch 2 controller pairing screen: where Sync is, what to do, and what Bluetooth is doing now (DmGamepad.m dm_sw2_*). Opened from the settings
-// screen, where a controller stays connected until the game takes it, and from the in-game menu.
+// The Switch 2 controller screen, laid out like the console's own controller menu: title and line on top, the players in the middle, the button hints below.
+// Two pages: the players with how to pair, and a button tester that draws the controller and lights what is pressed. All drawings are our own.
 import SwiftUI
 import UIKit
 
-private enum PairStatus: Int32 { case off, starting, noBluetooth, denied, searching, connecting }   // pad_switch2_apple.h DM_SWITCH2_*
+private enum PairStatus: Int32 { case off, starting, noBluetooth, denied, searching, connecting }   // Addon.m dm_sw2_status
 
-private struct PairedPad: Identifiable, Equatable { let id: Int; let name: String }
+private struct Pad: Identifiable, Equatable {
+    let id: Int, kind: Int, player: Int, name: String
+    var buttons: UInt32 = 0, axis: [CGFloat] = [0, 0, 0, 0]
+}
+
+private enum Look {   // the console's dark theme
+    static let back = Color(red: 0.176, green: 0.176, blue: 0.176), panel = Color(white: 0.235), line = Color(white: 0.82), soft = Color(white: 0.66)
+    static let light = Color(red: 0, green: 0.86, blue: 0.79), led = Color(red: 0.49, green: 0.95, blue: 0.2)
+}
+
+// ---- the buttons of each controller, in the 360 x 240 space the controllers are drawn in ----
+private struct Key { let bit: UInt32, name: String, mark: String, x, y, w, h: CGFloat; var round = true }
+private func keys(_ kind: Int) -> [Key] {
+    func k(_ bit: UInt32, _ name: String, _ mark: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 20, _ h: CGFloat = 20, _ round: Bool = true) -> Key { Key(bit: bit, name: name, mark: mark, x: x, y: y, w: w, h: h, round: round) }
+    if kind == 0 {
+        return [k(0x800000, "ZL", "ZL", 100, 14, 66, 17), k(0x80, "ZR", "ZR", 260, 14, 66, 17), k(0x400000, "L", "L", 96, 34, 76, 14), k(0x40, "R", "R", 264, 34, 76, 14),
+                k(0x100, "Minus", "−", 146, 64, 15, 15), k(0x200, "Plus", "+", 214, 64, 15, 15), k(0x2000, "Capture", "", 158, 88, 13, 13, false), k(0x1000, "Home", "⌂", 202, 88, 15, 15), k(0x4000, "C", "C", 202, 108, 14, 14, false),
+                k(0x2, "X", "X", 266, 62), k(0x4, "B", "B", 266, 104), k(0x1, "Y", "Y", 245, 83), k(0x8, "A", "A", 287, 83),
+                k(0x20000, "Up", "▲", 140, 112, 17, 17, false), k(0x10000, "Down", "▼", 140, 146, 17, 17, false), k(0x80000, "Left", "◀", 123, 129, 17, 17, false), k(0x40000, "Right", "▶", 157, 129, 17, 17, false),
+                k(0x800, "Left stick press", "", 94, 83, 42, 42), k(0x400, "Right stick press", "", 220, 129, 42, 42), k(0x2000000, "GL", "GL", 46, 176, 26, 15), k(0x1000000, "GR", "GR", 314, 176, 26, 15)]
+    }
+    let left = [k(0x800000, "ZL", "ZL", 128, 12, 54, 15), k(0x400000, "L", "L", 128, 30, 60, 12), k(0x100, "Minus", "−", 148, 51, 14, 14), k(0x800, "Left stick press", "", 126, 84, 38, 38),
+                k(0x20000, "Up", "▲", 126, 124, 17, 17), k(0x10000, "Down", "▼", 126, 160, 17, 17), k(0x80000, "Left", "◀", 108, 142, 17, 17), k(0x40000, "Right", "▶", 144, 142, 17, 17), k(0x2000, "Capture", "", 146, 188, 13, 13, false),
+                k(0x200000, "Left SL", "SL", 170, 90, 15, 30), k(0x100000, "Left SR", "SR", 170, 160, 15, 30)]
+    let right = [k(0x80, "ZR", "ZR", 232, 12, 54, 15), k(0x40, "R", "R", 232, 30, 60, 12), k(0x200, "Plus", "+", 212, 51, 14, 14), k(0x2, "X", "X", 234, 66, 18, 18), k(0x4, "B", "B", 234, 104, 18, 18), k(0x1, "Y", "Y", 215, 85, 18, 18), k(0x8, "A", "A", 253, 85, 18, 18),
+                 k(0x400, "Right stick press", "", 234, 143, 38, 38), k(0x1000, "Home", "⌂", 214, 184, 14, 14), k(0x4000, "C", "C", 214, 204, 13, 13, false),
+                 k(0x20, "Right SL", "SL", 190, 160, 15, 30), k(0x10, "Right SR", "SR", 190, 90, 15, 30)]
+    return kind == 1 ? left + right : kind == 2 ? left : right
+}
+
+private struct ControllerArt: View {
+    let pad: Pad
+    var tested: UInt32 = 0
+    var marks = true
+
+    private func proBody() -> Path {
+        Path { p in
+            p.move(to: .init(x: 92, y: 42)); p.addQuadCurve(to: .init(x: 268, y: 42), control: .init(x: 180, y: 34))
+            p.addCurve(to: .init(x: 348, y: 176), control1: .init(x: 318, y: 42), control2: .init(x: 336, y: 112))
+            p.addCurve(to: .init(x: 296, y: 206), control1: .init(x: 356, y: 226), control2: .init(x: 318, y: 236))
+            p.addCurve(to: .init(x: 246, y: 166), control1: .init(x: 282, y: 184), control2: .init(x: 274, y: 166)); p.addLine(to: .init(x: 114, y: 166))
+            p.addCurve(to: .init(x: 64, y: 206), control1: .init(x: 86, y: 166), control2: .init(x: 78, y: 184))
+            p.addCurve(to: .init(x: 12, y: 176), control1: .init(x: 42, y: 236), control2: .init(x: 4, y: 226))
+            p.addCurve(to: .init(x: 92, y: 42), control1: .init(x: 24, y: 112), control2: .init(x: 42, y: 42)); p.closeSubpath()
+        }
+    }
+    private func half(_ r: CGRect, left: Bool) -> Path {
+        Path(roundedRect: r, cornerRadii: left ? .init(topLeading: 34, bottomLeading: 34, bottomTrailing: 8, topTrailing: 8) : .init(topLeading: 8, bottomLeading: 8, bottomTrailing: 34, topTrailing: 34))
+    }
+
+    var body: some View {
+        Canvas { c, size in
+            let k = min(size.width / 360, size.height / 240)
+            c.translateBy(x: (size.width - 360 * k) / 2, y: (size.height - 240 * k) / 2); c.scaleBy(x: k, y: k)
+            let shell = GraphicsContext.Shading.linearGradient(Gradient(colors: [Color(white: 0.17), Color(white: 0.09)]), startPoint: .init(x: 0, y: 30), endPoint: .init(x: 0, y: 225))
+            let all = keys(pad.kind)
+            func draw(_ b: Key) {
+                let on = pad.buttons & b.bit != 0, was = tested & b.bit != 0
+                let r = CGRect(x: b.x - b.w / 2, y: b.y - b.h / 2, width: b.w, height: b.h), shape = Path(roundedRect: r, cornerRadius: b.round ? min(b.w, b.h) / 2 : 3)
+                if on { var g = c; g.addFilter(.shadow(color: Look.light, radius: 7)); g.fill(shape, with: .color(Look.light)) } else { c.fill(shape, with: .color(Color(white: 0.27))) }
+                c.stroke(shape, with: .color(was ? Look.light : Color(white: 0.42)), lineWidth: was ? 1.8 : 1)
+                if marks && !b.mark.isEmpty { c.draw(Text(b.mark).font(.system(size: min(b.h * 0.62, 11), weight: .bold)).foregroundStyle(on ? .black : .white), at: .init(x: b.x, y: b.y)) }
+            }
+            for b in all where b.y < 40 { draw(b) }   // the shoulder buttons sit behind the shell
+            if pad.kind == 0 {
+                c.fill(proBody(), with: shell); c.stroke(proBody(), with: .color(Color(white: 0.5)), lineWidth: 1.5)
+            } else {
+                if pad.kind != 3 { let p = half(.init(x: 90, y: 38, width: 74, height: 190), left: true); c.fill(p, with: shell); c.stroke(p, with: .color(Color(red: 0.25, green: 0.72, blue: 0.95)), lineWidth: 2.5) }
+                if pad.kind != 2 { let p = half(.init(x: 196, y: 38, width: 74, height: 190), left: false); c.fill(p, with: shell); c.stroke(p, with: .color(Color(red: 1, green: 0.42, blue: 0.36)), lineWidth: 2.5) }
+            }
+            for b in all where b.y >= 40 && !b.name.hasSuffix("stick press") { draw(b) }
+            for b in all where b.name.hasSuffix("stick press") {
+                let i = b.bit == 0x800 ? 0 : 2, on = pad.buttons & b.bit != 0, r = b.w / 2
+                let x = b.x + pad.axis[i] * r * 0.45, y = b.y - pad.axis[i + 1] * r * 0.45, moved = abs(pad.axis[i]) + abs(pad.axis[i + 1]) > 0.02
+                func ring(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> Path { Path(ellipseIn: .init(x: x - r, y: y - r, width: r * 2, height: r * 2)) }
+                c.fill(ring(b.x, b.y, r), with: .color(Color(white: 0.05))); c.stroke(ring(b.x, b.y, r), with: .color(tested & b.bit != 0 ? Look.light : Color(white: 0.42)), lineWidth: 1.8)
+                c.fill(ring(x, y, r * 0.68), with: .color(on ? Look.light : Color(white: 0.3))); c.stroke(ring(x, y, r * 0.68), with: .color(moved ? Look.light : Color(white: 0.5)), lineWidth: 1.5)
+            }
+        }
+        .aspectRatio(1.5, contentMode: .fit)
+        .accessibilityElement().accessibilityLabel(pad.name)
+        .accessibilityValue(all(pressedIn: pad).joined(separator: ", "))
+    }
+    private func all(pressedIn p: Pad) -> [String] { keys(p.kind).filter { p.buttons & $0.bit != 0 }.map(\.name) }
+}
+
+// The player lights of a controller (Switch order)
+private struct Lights: View {
+    let player: Int?
+    private static let on: [[Bool]] = [0x1, 0x3, 0x7, 0xF, 0x9, 0x5, 0xD, 0x6].map { v in (0..<4).map { v & 1 << $0 != 0 } }
+    var body: some View {
+        HStack(spacing: 6) { ForEach(0..<4, id: \.self) { i in
+            let lit = player.map { Self.on[$0 & 7][i] } ?? false
+            RoundedRectangle(cornerRadius: 1.5).fill(lit ? Look.led : Color(white: 0.36)).frame(width: 9, height: 9).shadow(color: lit ? Look.led : .clear, radius: 4)
+        } }.accessibilityHidden(true)
+    }
+}
 
 struct PairingScreen: View {
     let done: () -> Void
-    @State private var joycon = false
     @State private var status = PairStatus.off
-    @State private var pads: [PairedPad] = []
-    @State private var pressed: [Int: (button: String, at: Date)] = [:]   // kept a second, so a short press can be read
+    @State private var pads: [Pad] = []
+    @State private var tested: [Int: UInt32] = [:]
+    @State private var testing = false
+    @State private var chosen = 0
+    @State private var joycon = false
     @State private var unavailable = false
+    @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private func start() {
         if let m = gameMenuModel, let s = m.settings.first(where: { $0.env == "DM_SW2" }) { m.choose(s, "1") }   // on for the next starts too
         unavailable = !dm_sw2_pair()
         poll()
     }
-
     private func poll() {
         let now = PairStatus(rawValue: dm_sw2_status()) ?? .off
         if now != status { status = now }
-        var list: [PairedPad] = []
-        while let name = dm_sw2_pad_name(Int32(list.count)) { list.append(PairedPad(id: list.count, name: String(cString: name))) }
-        if list != pads { pads = list; pressed = [:] }
-        for pad in list {
-            let bit = dm_sw2_pad_pressed(Int32(pad.id))
-            if let button = ControlsScreen.buttons.first(where: { $0.bit == bit }) { pressed[pad.id] = (button.name, .now) }
-            else if let last = pressed[pad.id], last.at.timeIntervalSinceNow < -1 { pressed[pad.id] = nil }
+        var list: [Pad] = []
+        while let name = dm_sw2_pad_name(Int32(list.count)) {
+            let i = Int32(list.count), p = Int(dm_sw2_pad_player(i))
+            list.append(Pad(id: list.count, kind: Int(dm_sw2_pad_kind(i)), player: p < 0 ? list.count : p, name: String(cString: name), buttons: dm_sw2_pad_buttons(i), axis: (0..<4).map { CGFloat(dm_sw2_pad_axis(i, $0)) }))
         }
+        if list.map(\.kind) != pads.map(\.kind) { tested = [:]; chosen = min(chosen, max(0, list.count - 1)) }
+        if list.isEmpty && testing { testing = false }
+        for p in list where testing && p.buttons & ~(tested[p.id] ?? 0) != 0 { tested[p.id, default: 0] |= p.buttons }
+        if list != pads { pads = list }
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    statusCard
-                    ForEach(pads) { padCard($0) }
-                    guide
-                    tips
-                }
-                .frame(maxWidth: 560).padding(16).frame(maxWidth: .infinity)
+        GeometryReader { g in
+            let wide = g.size.width > g.size.height
+            VStack(spacing: 0) {
+                header
+                Group { if testing, pads.indices.contains(chosen) { tester(pads[chosen], wide) } else { players(wide) } }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                footer
             }
-            .background(Color(white: 0.07).ignoresSafeArea())
-            .navigationTitle("Switch 2 controllers")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
         }
+        .background(Look.back.ignoresSafeArea())
+        .foregroundStyle(.white)
         .preferredColorScheme(.dark)
+        .onAppear { dm_sw2_hold(true); if !still { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true } } }
+        .onDisappear { dm_sw2_hold(false) }
+        .onReceive(NotificationCenter.default.publisher(for: Self.openTester)) { _ in testing = true }
         .task {
             if gameMenuModel?.values["DM_SW2"] == "1" { start() }   // already turned on: no need to ask again
-            while !Task.isCancelled { poll(); try? await Task.sleep(for: .milliseconds(50)) }
+            while !Task.isCancelled { poll(); try? await Task.sleep(for: .milliseconds(16)) }
         }
     }
 
-    // MARK: Status
+    fileprivate static let openTester = Notification.Name("sw2.tester")
+    // MARK: Frame of the console's menus
 
-    private var statusText: (icon: String, tint: Color, title: String, detail: String) {
-        if unavailable { return ("exclamationmark.triangle.fill", .orange, "Bluetooth is not available", "This copy of the game was installed without Bluetooth support.") }
-        switch status {
-        case .off: return ("gamecontroller.fill", .blue, "Connect a controller", "iPhone asks once to use Bluetooth. Choose Allow.")
-        case .starting: return ("dot.radiowaves.left.and.right", .blue, "Turning on Bluetooth", "If iPhone asks to use Bluetooth, choose Allow.")
-        case .noBluetooth: return ("exclamationmark.triangle.fill", .orange, "Bluetooth is off", "Turn on Bluetooth in Control Center or Settings.")
-        case .denied: return ("lock.fill", .orange, "Bluetooth is not allowed", "Open Settings and turn on Bluetooth for this app.")
-        case .searching:
-            return pads.isEmpty ? ("dot.radiowaves.left.and.right", .blue, "Looking for a controller", "Hold the Sync button until the player lights sweep.")
-                : ("checkmark.circle.fill", .green, pads.count == 1 ? "Controller connected" : "\(pads.count) controllers connected", "Ready to play. To add another, hold its Sync button.")
-        case .connecting: return ("dot.radiowaves.left.and.right", .blue, "Connecting", "Controller found. Keep it near the iPhone.")
-        }
-    }
-
-    private var statusCard: some View {
-        let t = statusText
-        return VStack(spacing: 14) {
+    private var header: some View {
+        VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Image(systemName: t.icon).font(.system(size: 22, weight: .semibold)).foregroundStyle(t.tint)
-                    .symbolEffect(.variableColor.iterative, isActive: t.icon == "dot.radiowaves.left.and.right")
-                    .frame(width: 48, height: 48).background(t.tint.opacity(0.16), in: .circle).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(t.title).font(.headline)
-                    Text(t.detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
+                Image(systemName: "gamecontroller.fill").font(.title3).accessibilityHidden(true)
+                Text(testing ? "Test Controller Buttons" : "Controllers").font(.title2.weight(.medium)).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-            }
-            .accessibilityElement(children: .combine)
-            if status == .off && !unavailable {
-                Button(action: start) { Text("Start pairing").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
-            } else if status == .denied {
-                Button { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } label: { Text("Open Settings").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-            }
+            }.padding(.horizontal, 20).frame(height: 58)
+            Rectangle().fill(Look.line).frame(height: 1).padding(.horizontal, 14)
         }
-        .card()
+    }
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Look.line).frame(height: 1).padding(.horizontal, 14)
+            HStack(spacing: 22) {
+                Lights(player: pads.first?.player)
+                Spacer(minLength: 0)
+                if testing {
+                    hint("arrow.counterclockwise", "Reset") { tested = [:] }
+                    hint("chevron.backward", "Back") { testing = false }
+                } else {
+                    if !pads.isEmpty { hint("dot.circle.and.hand.point.up.left.fill", "Test Buttons") { tested = [:]; testing = true } }
+                    hint("xmark", "Close", done)
+                }
+            }.padding(.horizontal, 20).frame(height: 58)
+        }
+    }
+    private func hint(_ icon: String, _ text: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) { Image(systemName: icon).font(.caption.weight(.bold)).foregroundStyle(Look.back).frame(width: 24, height: 24).background(.white, in: .circle); Text(text).font(.body) }
+                .frame(minHeight: 44).contentShape(.rect)
+        }.buttonStyle(.plain)
     }
 
-    private func padCard(_ pad: PairedPad) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "gamecontroller.fill").foregroundStyle(.green).accessibilityHidden(true)
-            Text(pad.name).font(.body.weight(.medium))
-            Spacer(minLength: 8)
-            if let button = pressed[pad.id]?.button {
-                Text(button).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 5).background(.green.opacity(0.25), in: .capsule)
+    // MARK: Players
+
+    private var message: (title: String, detail: String) {
+        if unavailable { return ("Bluetooth is not available.", "This copy of the game was installed without Bluetooth support.") }
+        switch status {
+        case .off: return ("Connect a controller.", "iPhone asks once to use Bluetooth. Choose Allow.")
+        case .starting: return ("Turning on Bluetooth…", "If iPhone asks to use Bluetooth, choose Allow.")
+        case .noBluetooth: return ("Bluetooth is off.", "Turn it on in Control Center or Settings.")
+        case .denied: return ("Bluetooth is not allowed.", "Open Settings and turn on Bluetooth for this app.")
+        case .connecting: return ("Connecting…", "Keep the controller near the iPhone.")
+        case .searching: return pads.isEmpty ? ("Hold the SYNC button on the controller\nyou want to use.", "Let go when its player lights sweep from side to side.") : ("Ready to play.", "To add another controller, hold its SYNC button.")
+        }
+    }
+    private func players(_ wide: Bool) -> some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                VStack(spacing: 6) {
+                    Text(message.title).font(.title3.weight(.medium))
+                    Text(message.detail).font(.subheadline).foregroundStyle(Look.soft)
+                }.multilineTextAlignment(.center).padding(.top, 20).accessibilityElement(children: .combine)
+                if status == .off && !unavailable { wideButton("Start Pairing", start) }
+                if status == .denied { wideButton("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: wide ? 4 : 2), spacing: 10) {
+                    ForEach(0..<max(4, pads.count), id: \.self) { slot($0) }
+                }
+                guide
+            }.padding(.horizontal, 20).padding(.bottom, 24).frame(maxWidth: 900).frame(maxWidth: .infinity)
+        }
+    }
+    private func wideButton(_ text: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(text).font(.body.weight(.semibold)).foregroundStyle(Look.light).frame(maxWidth: 340, minHeight: 50).background(Look.panel, in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Look.light, lineWidth: 3).padding(-4)) }.buttonStyle(.plain)
+    }
+    @ViewBuilder private func slot(_ i: Int) -> some View {
+        let next = i == pads.count && (status == .searching || status == .connecting)
+        VStack(spacing: 8) {
+            if pads.indices.contains(i) {
+                Lights(player: pads[i].player)
+                ControllerArt(pad: pads[i], marks: false)
+                Text(pads[i].name).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
             } else {
-                Text("Press a button to test").font(.subheadline).foregroundStyle(.secondary)
+                Lights(player: nil)
+                Image(systemName: next ? "dot.radiowaves.left.and.right" : "gamecontroller").font(.system(size: 30)).foregroundStyle(next ? Look.light : Color(white: 0.42)).opacity(next && pulse ? 0.35 : 1)
+                    .frame(maxWidth: .infinity).aspectRatio(1.5, contentMode: .fit).accessibilityHidden(true)
+                Text(next ? "Searching" : "Not connected").font(.footnote).foregroundStyle(Look.soft)
             }
         }
-        .frame(minHeight: 30)
-        .card()
+        .padding(12).background(Look.panel, in: .rect(cornerRadius: 8))
+        .overlay { if pads.indices.contains(i) && pads[i].buttons != 0 { RoundedRectangle(cornerRadius: 10).strokeBorder(Look.light, lineWidth: 3).padding(-4) } }
+        .contentShape(.rect).onTapGesture { if pads.indices.contains(i) { chosen = i; tested = [:]; testing = true } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(pads.indices.contains(i) ? .isButton : [])
     }
-
-    // MARK: Guide
 
     private var guide: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("How to pair").font(.title3.weight(.semibold))
-            Picker("Controller", selection: $joycon) {
-                Text("Pro Controller 2").tag(false)
-                Text("Joy-Con 2").tag(true)
-            }
-            .pickerStyle(.segmented)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 0) { tab("Pro Controller 2", false); tab("Joy-Con 2", true) }
             SyncDiagram(joycon: joycon)
-            step(1, "Keep the Switch 2 out of the way", "Turn the console off or move away from it, so the controller does not connect to the console.")
-            step(2, "Find the Sync button", joycon ? "Take the Joy-Con 2 off the console. Sync is the small button between SL and SR, on the edge that attaches to it."
-                                                   : "Sync is the small button on the top edge, next to the USB-C port.")
-            step(3, "Hold Sync", "Keep it pressed until the player lights sweep from side to side, then let go.")
-            step(4, joycon ? "Do the same on the other one" : "Wait for the lights to stop",
-                 joycon ? "Left and right join as one player. For one player each, hold SL and SR together on one Joy-Con 2." : "It connects by itself in a few seconds. Press a button to test it above.")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+            step(1, "Turn the Switch 2 off or move away from it, so the controller does not connect to it.")
+            step(2, joycon ? "Take the Joy-Con 2 off the console. SYNC is between SL and SR, on the edge that attaches to it." : "SYNC is the small button on the top edge, next to the USB-C port.")
+            step(3, "Hold SYNC until the player lights sweep from side to side, then let go.")
+            step(4, joycon ? "Do the same on the other one. For one player each, hold SL and SR together on one Joy-Con 2." : "It connects by itself in a few seconds.")
+            Rectangle().fill(Color(white: 0.4)).frame(height: 1)
+            Text("iPhone does not remember Switch 2 controllers: hold SYNC again each time you open a game. To use one on the Switch 2 again, attach the Joy-Con 2, or connect the Pro Controller 2 with a USB-C cable.")
+                .font(.footnote).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(Look.panel, in: .rect(cornerRadius: 8))
+    }
+    private func tab(_ text: String, _ v: Bool) -> some View {
+        Button { joycon = v } label: {
+            VStack(spacing: 6) { Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(joycon == v ? Look.light : .white); Rectangle().fill(joycon == v ? Look.light : Color(white: 0.4)).frame(height: joycon == v ? 3 : 1).frame(height: 3) }
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityAddTraits(joycon == v ? .isSelected : [])
+    }
+    private func step(_ n: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) { Text("\(n)").font(.headline).foregroundStyle(Look.light).frame(width: 16); Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true) }.accessibilityElement(children: .combine)
     }
 
-    private func step(_ n: Int, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text("\(n)").font(.subheadline.weight(.bold)).frame(width: 28, height: 28).background(.blue, in: .circle)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body.weight(.semibold))
-                Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
+    // MARK: Button tester
 
-    private var tips: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Good to know").font(.title3.weight(.semibold))
-            tip("arrow.clockwise", "iPhone does not remember Switch 2 controllers. Hold Sync again each time you open a game.")
-            tip("gamecontroller", "To use it on the Switch 2 again, attach the Joy-Con 2, or connect the Pro Controller 2 with a USB-C cable.")
-            tip("gearshape", "Any other controller, such as Xbox, PlayStation or the first Switch Pro Controller, pairs in iPhone Settings > Bluetooth.")
+    private func tester(_ pad: Pad, _ wide: Bool) -> some View {
+        let list = keys(pad.kind), seen = tested[pad.id] ?? 0, count = list.filter { seen & $0.bit != 0 }.count
+        let info = VStack(spacing: 12) {
+            Text(list.filter { pad.buttons & $0.bit != 0 }.map(\.name).joined(separator: " + ").nonEmpty ?? "Press any button").font(.title3.weight(.semibold)).foregroundStyle(pad.buttons != 0 ? Look.light : .white).lineLimit(2).minimumScaleFactor(0.6).frame(height: 52)
+            Text(count == list.count ? "All \(list.count) buttons work" : "\(count) of \(list.count) buttons pressed").font(.subheadline).foregroundStyle(count == list.count ? Look.led : Look.soft)
+            HStack(spacing: 24) { if pad.kind != 3 { stick("Left stick", pad.axis[0], pad.axis[1]) }; if pad.kind != 2 { stick("Right stick", pad.axis[2], pad.axis[3]) } }
+            if pads.count > 1 { HStack(spacing: 10) { ForEach(pads) { p in
+                Button { chosen = p.id } label: { Lights(player: p.player).padding(.horizontal, 12).frame(minHeight: 44).background(Look.panel, in: .rect(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(p.id == chosen ? Look.light : .clear, lineWidth: 2)) }
+                    .buttonStyle(.plain).accessibilityLabel("Player \(p.player + 1), \(p.name)")
+            } } }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 20)) : AnyLayout(VStackLayout(spacing: 20))
+        return layout { ControllerArt(pad: pad, tested: seen).frame(maxWidth: 620); info.frame(maxWidth: wide ? 260 : .infinity) }.padding(16)
     }
-
-    private func tip(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).foregroundStyle(.blue).frame(width: 28).accessibilityHidden(true)
-            Text(text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
+    private func stick(_ name: String, _ x: CGFloat, _ y: CGFloat) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().fill(Color(white: 0.1)); Circle().strokeBorder(Color(white: 0.5), lineWidth: 1)
+                Rectangle().fill(Color(white: 0.3)).frame(height: 1); Rectangle().fill(Color(white: 0.3)).frame(width: 1)
+                Circle().fill(Look.light).frame(width: 12, height: 12).offset(x: x * 32, y: -y * 32)
+            }.frame(width: 76, height: 76).accessibilityHidden(true)
+            Text(name).font(.caption).foregroundStyle(Look.soft)
+            Text("\(Int((x * 100).rounded())), \(Int((y * 100).rounded()))").font(.caption.monospacedDigit())
+        }.accessibilityElement(children: .combine)
     }
 }
+private extension String { var nonEmpty: String? { isEmpty ? nil : self } }
 
 // The edge of the controller that has Sync, with Sync lit
 private struct SyncDiagram: View {
@@ -191,15 +325,14 @@ private struct SyncDiagram: View {
             .overlay { Text("USB-C").font(.caption2).foregroundStyle(.secondary).fixedSize().offset(y: 46) }
     }
     private var sync: some View {
-        Circle().fill(.blue).frame(width: 16, height: 16)
-            .background { Circle().fill(.blue.opacity(0.3)).frame(width: 34, height: 34) }
-            .overlay { Text("Sync").font(.caption.weight(.bold)).foregroundStyle(.blue).fixedSize().offset(y: 46) }
+        Circle().fill(Look.light).frame(width: 16, height: 16)
+            .background { Circle().fill(Look.light.opacity(0.3)).frame(width: 34, height: 34) }
+            .overlay { Text("SYNC").font(.caption.weight(.bold)).foregroundStyle(Look.light).fixedSize().offset(y: 46) }
     }
 }
 
-private extension View {
-    func card() -> some View { padding(16).background(Color(white: 0.13), in: .rect(cornerRadius: 18)) }
-}
 
 @_cdecl("dm_pairing_screen")
 public func presentPairingScreen() { presentOverGame { PairingScreen(done: $0) } }
+@_cdecl("dm_pairing_test_page")
+public func openPairingTester(_ pad: Int32) { NotificationCenter.default.post(name: PairingScreen.openTester, object: nil) }   // the simulator test takes its picture
