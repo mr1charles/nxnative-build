@@ -236,7 +236,11 @@ end
 local colors = {BLACK = {10, 10, 10}, WHITE = {255, 255, 255}, RED = {200, 0, 0}, BLUE = {0, 40, 200}, GREEN = {0, 140, 30},
   YELLOW = {255, 210, 0}, ORANGE = {255, 100, 0}, PINK = {255, 90, 180}, GOLD = {200, 150, 40}}
 
+local heroes = require("heroes")
+heroes.setup(notify, spawn)
+
 local function stop_all()
+  heroes.off()
   for name in pairs(on) do if undo[name] then undo[name]() end end
   on = {}
   if effects then effects.stop_all() end
@@ -295,6 +299,8 @@ local asked = {
     N.SET_PLAYER_WANTED_LEVEL_NOW(player(), false)
   end,
   effect = run_effect,
+  hero = function(name) heroes.set(name) end,
+  power = function(name, number) heroes.use(name, number) end,
   stop = stop_all,
   money = function(n) actions.money(n) end,
   weather = function(name) actions.weather(name) end,
@@ -398,6 +404,8 @@ end
 function tick()
   box.cheats = box.cheats or {}
   while #box.cheats > 0 do guarded(do_cheat, table.remove(box.cheats, 1)) end
+  guarded(heroes.update)
   guarded(apply)
   if effects then guarded(effects.update) end
 end
+function on_stop() heroes.off() end

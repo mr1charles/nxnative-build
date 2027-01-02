@@ -735,3 +735,279 @@ static int CoolLimit() {
 
 namespace gtav { void RadarZoomFrame('''),
 ])
+
+# The iPhone's keyboard was never opened (the text input code was for computers only), and the assistant's line was under the
+# Menu button, which took its taps.
+edit('renderer.cpp',[
+('  void RetireAll() {\n','''#if defined(__APPLE__) && TARGET_OS_IPHONE
+  // Opens the phone's keyboard while the menu has a text field in use.
+  static inline std::atomic<bool> keyboard_wanted_{false};
+  void UpdateKeyboard() {
+    const bool want = menu::WantsText();
+    if (!window_ || want == keyboard_wanted_.load()) return;
+    keyboard_wanted_ = want;
+    SDL_RunOnMainThread(
+        [](void* w) {
+          auto* window = static_cast<SDL_Window*>(w);
+          if (!keyboard_wanted_.load()) {
+            SDL_StopTextInput(window);
+            return;
+          }
+          SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
+          const SDL_Rect top{0, 0, 100, 40};  // the field is at the top: the picture must not move up
+          SDL_SetTextInputArea(window, &top, 0);
+          const SDL_PropertiesID props = SDL_CreateProperties();
+          SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
+          SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_CAPITALIZATION_NUMBER, SDL_CAPITALIZE_NONE);
+          SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, false);
+          const bool ok = SDL_StartTextInputWithProperties(window, props);
+          SDL_DestroyProperties(props);
+          REXLOG_INFO("[native] keyboard: {}", ok ? "opened" : SDL_GetError());
+        },
+        window_, false);
+  }
+#endif
+
+  void RetireAll() {
+'''),
+('    UpdateMouseLock();\n#endif\n    if (vsync_','    UpdateMouseLock();\n#endif\n#if defined(__APPLE__) && TARGET_OS_IPHONE\n    UpdateKeyboard();\n#endif\n    if (vsync_'),
+])
+edit('menu.cpp',[('  ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, display.y * 0.02f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));\n',
+ '  ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, touch::MenuButtonBottom(display.y) + display.y * 0.015f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));\n')])
+
+# A warm phone: at 30 fps the GPU was still busy 31 ms of every 33. Fewer pixels from the next start on. Only below 1.0: those
+# use the same pipelines whatever the scale.
+edit('backend.cpp',[('    rs = float(std::clamp(REXCVAR_GET(gtav_native_render_scale), 0.5, 2.0));\n','''    rs = float(std::clamp(REXCVAR_GET(gtav_native_render_scale), 0.5, 2.0));
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    if (rs < 1.0f && gtav_ios_thermal_state() > 0) rs = std::min(rs, 0.65f);
+#endif
+'''),
+('REXCVAR_DEFINE_DOUBLE(gtav_native_render_scale,','''#if defined(__APPLE__) && TARGET_OS_IPHONE
+extern "C" int gtav_ios_thermal_state();  // ios_setup.mm: 0 nominal .. 3 critical
+#endif
+REXCVAR_DEFINE_DOUBLE(gtav_native_render_scale,''')])
+
+# Heroes: cheats/heroes.txt lists them (group;Name/other names;colour;passive powers;4 x Label=power); lib/heroes.lua does the
+# powers. Here: the page to pick one, finding one in a request to the assistant, and four buttons while one is on.
+heroes=(here/'heroes.txt').read_text(); hero_lua=(here/'lib/heroes.lua').read_text(); assert ')MOD"' not in heroes+hero_lua and ']==]' not in heroes
+edit('menu.h',[('void OpenAsk(); ','''// The hero's power buttons (touch_controls.cpp): power 0..3; the label is null while no hero is on.
+const char* PowerLabel(int power);
+void UsePower(int power);
+void OpenAsk(); ''')])
+edit('menu.cpp',[
+('const char kCheatsChaos[] = ','const char kHeroes[] = R"MOD('+heroes+')MOD";\nconst char kHeroesLua[] = R"MOD('+hero_lua+')MOD";\nconst char kCheatsChaos[] = '),
+('std::pair{"lib/chaos_effects.lua", std::string(kCheatsChaos)}}) {\n','''std::pair{"lib/chaos_effects.lua", std::string(kCheatsChaos)},
+                                   std::pair{"lib/heroes.lua", std::string(kHeroesLua)},
+                                   std::pair{"lib/hero_list.lua", "return [==[" + std::string(kHeroes) + "]==]\\n"}}) {
+'''),
+('''// The names are ours (no quotes in them): they go into a line of Lua as they are.
+void Cheat(const std::string& what) {
+''','''// --- heroes ---
+struct Hero {
+  char group;                     // S: superhero, A: anime
+  std::string name;               // as shown
+  std::vector<std::string> keys;  // its names in small letters and digits only; the first is what the mod knows it by
+  std::string labels[4];
+};
+std::string HeroKey(const std::string& name) {
+  std::string key;
+  for (unsigned char c : name)
+    if (c < 128 && std::isalnum(c)) key += char(std::tolower(c));
+  return key;
+}
+const std::vector<Hero>& Heroes() {
+  static const std::vector<Hero> all = [] {
+    std::vector<Hero> out;
+    std::istringstream in(kHeroes);
+    for (std::string line; std::getline(in, line);) {
+      std::istringstream fields(line);
+      std::string group, names, skip, power;
+      std::getline(fields, group, ';');
+      std::getline(fields, names, ';');
+      std::getline(fields, skip, ';');
+      std::getline(fields, skip, ';');
+      Hero h{group[0], names.substr(0, names.find('/')), {}, {}};
+      std::istringstream each(names);
+      for (std::string n; std::getline(each, n, '/');) h.keys.push_back(HeroKey(n));
+      for (auto& label : h.labels) {
+        std::getline(fields, power, ';');
+        label = power.substr(0, power.find('='));
+      }
+      out.push_back(h);
+    }
+    return out;
+  }();
+  return all;
+}
+int FindHero(const std::string& name) {
+  const std::string key = HeroKey(name);
+  for (size_t i = 0; i < Heroes().size(); i++)
+    for (const auto& k : Heroes()[i].keys)
+      if (k == key) return int(i);
+  return -1;
+}
+std::atomic<int> g_hero{-1};  // the hero that is on
+
+// A hero named in a request ("make me goku and give me an rpg"): its number, and in `rest` what else was asked; -1: none.
+// Many names are common words (storm, flash): only after "be", "me", ... or as the whole request counts.
+int HeroInRequest(const std::string& request, std::string& rest) {
+  std::vector<std::string> w;
+  std::istringstream in(request);
+  for (std::string word; in >> word;) w.push_back(HeroKey(word));
+  const auto any = [](const std::string& s, std::initializer_list<const char*> of) {
+    return std::any_of(of.begin(), of.end(), [&](const char* o) { return s == o; });
+  };
+  const auto join = [&w](size_t from, size_t to) {
+    std::string s;
+    for (size_t i = from; i < to; i++) s += (s.empty() ? "" : " ") + w[i];
+    return s;
+  };
+  for (size_t at = 0; at < w.size(); at++) {
+    size_t before = at;  // the word before the name, "the" left out
+    while (before > 0 && any(w[before - 1], {"the", "a", "an"})) before--;
+    const bool asked = before > 0 && any(w[before - 1], {"be", "become", "into", "as", "me", "like", "am", "im", "hero", "play", "use"});
+    for (size_t n = std::min<size_t>(4, w.size() - at); n > 0; n--) {
+      std::string key;
+      for (size_t i = 0; i < n; i++) key += w[at + i];
+      const int hero = FindHero(key);
+      size_t next = at + n;
+      const bool powers = next < w.size() && any(w[next], {"power", "powers", "mode", "abilities", "ability"});
+      if (hero < 0 || !(asked || (at == 0 && (powers || next == w.size())))) continue;
+      if (powers) next++;
+      size_t first = at;  // "... and make me goku": what comes before that "and" stays
+      while (first > 0 && !any(w[first], {"and", "then"})) first--;
+      rest = join(0, first);
+      if (next < w.size() && any(w[next], {"and", "then", "with"})) rest += (rest.empty() ? "" : " and ") + join(next + 1, w.size());
+      return hero;
+    }
+  }
+  return -1;
+}
+
+// The names are ours (no quotes in them): they go into a line of Lua as they are.
+void Cheat(std::string what) {
+  if (what.rfind("hero ", 0) == 0) {
+    const int hero = FindHero(what.substr(5));
+    g_hero = hero;
+    what = "hero " + (hero < 0 ? std::string("OFF") : Heroes()[size_t(hero)].keys[0]);
+  }
+  if (what == "stop") g_hero = -1;
+'''),
+('void Ask(const std::string& request) {\n','''void Ask(std::string request) {
+  const std::string plain = PlainWords(request);
+  std::string rest;
+  if (const int hero = HeroInRequest(plain, rest); hero >= 0) {  // no need to think about that
+    REXLOG_INFO("[native] assistant: hero {} ({})", Heroes()[size_t(hero)].name, request);
+    Cheat("hero " + Heroes()[size_t(hero)].keys[0]);
+    if (rest.empty()) return;
+    request = rest;
+  } else if (const std::string key = HeroKey(plain); key.find("herooff") != key.npos || key.find("nopowers") != key.npos ||
+                                                     key.find("powersoff") != key.npos || key.find("backtonormal") != key.npos) {
+    return Cheat("stop");
+  }
+'''),
+('void BuildCheats() {\n','''bool g_heroes = false;  // the cheats panel shows the heroes
+void BuildHeroes() {
+  static char group = 'S';
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  const ImGuiStyle& style = ImGui::GetStyle();
+  const float top = touch::MenuButtonBottom(display.y) + display.y * 0.01f;
+  ImGui::SetNextWindowPos(ImVec2(display.x * 0.5f, top), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+  ImGui::SetNextWindowSize(ImVec2(std::min(display.x * 0.94f, 800.0f * g_scale), display.y - top - 2.0f * g_scale), ImGuiCond_Always);
+  ImGui::Begin("Heroes", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                                      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+  // 50 to a group: ten rows of five under the top row, all on the screen at once.
+  const ImVec2 room = ImGui::GetContentRegionAvail();
+  const ImVec2 size((room.x - 4.0f * style.ItemSpacing.x) / 5.0f, (room.y - 10.0f * style.ItemSpacing.y) / 11.0f);
+  const auto button = [&](const char* label, bool lit) {
+    if (lit) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.55f, 0.20f, 1.0f));
+    const bool pressed = ImGui::Button(label, size);
+    if (lit) ImGui::PopStyleColor();
+    return pressed;
+  };
+  if (button("Superheroes", group == 'S')) group = 'S';
+  ImGui::SameLine();
+  if (button("Anime", group == 'A')) group = 'A';
+  ImGui::SameLine();
+  if (button("Hero off", false)) Cheat("hero OFF");
+  ImGui::SameLine();
+  if (button("Back", false)) g_heroes = false;
+  ImGui::SameLine();
+  if (button("Close", false)) g_open = false;
+  int n = 0;
+  for (size_t i = 0; i < Heroes().size(); i++) {
+    const Hero& h = Heroes()[i];
+    if (h.group != group) continue;
+    if (n++ % 5) ImGui::SameLine();
+    if (button(h.name.c_str(), g_hero == int(i))) {
+      Cheat("hero " + h.keys[0]);
+      g_open = false;
+    }
+  }
+  ImGui::End();
+}
+
+void BuildCheats() {
+  if (g_heroes) return BuildHeroes();
+'''),
+('  ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - width);\n  if (ImGui::Button("Close", size)) g_open = false;\n  if (!state.empty()) ImGui::BeginDisabled();\n',
+'''  ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 2.0f * width - gap);
+  if (!state.empty()) ImGui::BeginDisabled();
+  if (ImGui::Button("Heroes (100)", size)) g_heroes = true;
+  if (!state.empty()) ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button("Close", size)) g_open = false;
+  if (!state.empty()) ImGui::BeginDisabled();
+'''),
+('void OpenCheats() {\n  g_ask = false;\n','''const char* PowerLabel(int power) {
+  const int hero = g_hero;
+  return hero < 0 ? nullptr : Heroes()[size_t(hero)].labels[power].c_str();
+}
+void UsePower(int power) {
+  if (const int hero = g_hero; hero >= 0) Cheat("power " + Heroes()[size_t(hero)].keys[0] + " " + std::to_string(power + 1));
+}
+void OpenCheats() {
+  g_ask = g_heroes = false;
+'''),
+('#include <sstream>\n','#include <initializer_list>\n#include <sstream>\n#include <vector>\n'),
+])
+edit('touch_controls.cpp',[
+('kCheats, kAsk };','kCheats, kAsk, kPower };'),
+('    {"AI", kAsk, 0, false, 0.0f, 0.05f, 0.036f},  // ask the assistant (right of Cheat)\n','''    {"AI", kAsk, 0, false, 0.0f, 0.05f, 0.036f},  // ask the assistant (right of Cheat)
+    {"P1", kPower, 0, false, -0.24f, 0.41f, 0.054f},  // the hero's powers: only there while a hero is on
+    {"P2", kPower, 0, false, -0.10f, 0.41f, 0.054f},
+    {"P3", kPower, 0, false, -0.22f, 0.545f, 0.054f},
+    {"P4", kPower, 0, false, -0.085f, 0.545f, 0.054f},
+'''),
+('int Hit(float x, float y, float w, float h) {\n  for (int i = 0; i < kControlCount; i++) {\n','''// The hero's name for a power button; null: the button is not there (always there while moving buttons).
+const char* PowerName(int i) {
+  const char* name = menu::PowerLabel(kControls[i].label[1] - '1');
+  return name || !g_editing ? name : kControls[i].label;
+}
+
+int Hit(float x, float y, float w, float h) {
+  for (int i = 0; i < kControlCount; i++) {
+    if (kControls[i].kind == kPower && !PowerName(i)) continue;
+'''),
+('    if (f.owner == kNone) f.owner = x <','    if (!g_editing && f.owner >= 0 && kControls[f.owner].kind == kPower) menu::UsePower(kControls[f.owner].label[1] - \'1\');\n    if (f.owner == kNone) f.owner = x <'),
+('    if (menu_open && kControls[i].kind != kMenu) continue;\n','''    if (menu_open && kControls[i].kind != kMenu) continue;
+    const char* power = kControls[i].kind == kPower ? PowerName(i) : nullptr;
+    if (kControls[i].kind == kPower && !power) continue;
+'''),
+('    const char* label = editing && kControls[i].kind == kMenu ?','''    if (power) {  // one or two lines, as large as fits
+      const std::string name = power;
+      const size_t space = name.find(' ');
+      const std::string lines[2] = {name.substr(0, space), space == name.npos ? "" : name.substr(space + 1)};
+      ImFont* font = ImGui::GetFont();
+      const float wide = std::max(font->CalcTextSizeA(100.0f, FLT_MAX, 0.0f, lines[0].c_str()).x,
+                                  font->CalcTextSizeA(100.0f, FLT_MAX, 0.0f, lines[1].c_str()).x);
+      const float size = std::min(r * 0.6f, r * 1.6f / std::max(wide, 1.0f) * 100.0f);
+      float y = c.y - size * (lines[1].empty() ? 0.5f : 1.0f);
+      for (const auto& l : lines) {
+        list->AddText(font, size, ImVec2(c.x - font->CalcTextSizeA(size, FLT_MAX, 0.0f, l.c_str()).x * 0.5f, y), text, l.c_str());
+        y += size;
+      }
+      continue;
+    }
+    const char* label = editing && kControls[i].kind == kMenu ?'''),
+])

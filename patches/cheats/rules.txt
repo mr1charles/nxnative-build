@@ -12,6 +12,7 @@ spawn MODEL (ADDER supercar, INFERNUS, BANSHEE, BATI motorbike, RHINO tank, BUZZ
 color NAME (of the car: BLACK, WHITE, RED, BLUE, GREEN, YELLOW, ORANGE, PINK, GOLD)
 fix_car
 heal
+hero NAME (the player gets the powers of that superhero or anime character, name in one word; OFF: normal again)
 money AMOUNT
 wanted STARS (0 to 5)
 weather NAME (SUNNY, CLOUDY, RAIN, THUNDER, FOG, SNOW)

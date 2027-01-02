@@ -1,0 +1,100 @@
+S;Superman;60,110,255;jump,speed,strong,tough;Fly=fly;Heat vision=beam@255,40,20;Freeze breath=ice@170,220,255;Ground slam=slam
+S;Batman;60,60,90;jump,strong;Grapple=grapple;Batarangs=volley;Smoke=invis;Car=car:INFERNUS
+S;Wonder Woman;255,200,60;jump,strong,tough;Lasso=pull;Shield=shield;Bracelets=wave;Sword=slash
+S;Flash;255,210,40;speed,strong;Run=dash;Bolt=bolt;Speed force=slow;Fists=rush
+S;Aquaman;40,200,180;jump,strong,tough;Trident=ball;Tidal wave=wave;Whirlpool=tornado;Ground slam=slam
+S;Green Lantern;40,255,90;tough;Fly=fly;Ring beam=beam;Giant fist=ball;Shield=shield
+S;Cyborg;120,170,255;strong,tough;Cannon=blast;Missiles=volley;Scan freeze=ice;Jet pack=fly
+S;Shazam/Captain Shazam;255,230,90;jump,speed,strong,tough;Fly=fly;SHAZAM=nova;Lightning=bolt;Ground slam=slam
+S;Martian Manhunter;90,220,110;strong,tough;Fly=fly;Mars beam=beam@255,60,40;Vanish=invis;Mind lift=lift
+S;Supergirl;90,140,255;jump,speed,strong,tough;Fly=fly;Heat vision=beam@255,40,20;Clap=wave;Fists=rush
+S;Nightwing;60,130,255;jump,strong;Grapple=grapple;Wing dings=volley;Shock sticks=rush;Bike=car:AKUMA
+S;Green Arrow;60,200,70;jump;Arrows=volley;Bomb arrow=ball;Ice arrow=ice;Grapple=grapple
+S;Black Adam/Teth Adam;255,220,80;jump,speed,strong,tough;Fly=fly;Lightning=bolt;Chain blast=blast;Crush=crush
+S;Static Shock/Static;120,120,255;jump;Fly disc=fly;Shock=bolt;Static pull=pull;Magnet lift=lift
+S;Raven;120,50,200;tough;Fly=fly;Soul self=wave;Dark grip=lift;Shadow step=blink
+S;Starfire;60,255,140;strong,tough;Fly=fly;Starbolts=volley;Eye beam=beam;Nova=nova@255,120,200
+S;Beast Boy;80,220,80;jump,speed,strong;Rhino rush=dash;Gorilla slam=slam;Bird=fly;Roar=wave
+S;Blue Beetle;40,120,255;jump,strong,tough;Fly=fly;Plasma=blast;Blades=slash;Gun arm=volley
+S;Doctor Fate/Dr Fate;255,215,80;tough;Fly=fly;Ankh blast=blast;Ankh shield=shield;Portal=blink
+S;Zatanna;200,120,255;;Levitate=lift;Vanish=invis;Teleport=blink;Fire=fire@255,120,40
+S;Spider-Man/Spidey/Peter Parker;230,40,50;jump,speed,strong;Web swing=grapple@240,240,255;Web pull=pull@240,240,255;Web freeze=ice@240,240,255;Spider fists=rush
+S;Miles Morales/Miles;255,40,90;jump,speed,strong;Web swing=grapple@240,240,255;Venom blast=bolt@255,220,60;Invisible=invis;Venom punch=slam@255,220,60
+S;Iron Man/Tony Stark;255,190,90;strong,tough;Fly=fly;Repulsor=ball;Unibeam=blast;Missiles=volley
+S;Captain America/Steve Rogers;70,110,230;jump,strong,tough;Shield throw=ball;Shield=shield;Charge=dash;Fists=rush
+S;Thor;150,200,255;jump,strong,tough;Fly=fly;Lightning=bolt;Hammer=ball;God blast=nova
+S;Hulk/Incredible Hulk/Bruce Banner;70,210,70;jump,strong,tough,regen;Smash=slam;Thunder clap=wave;Rage=rage;Throw=lift
+S;Black Widow/Natasha;220,40,40;jump,strong;Widow bite=bolt@90,150,255;Smoke=invis;Guns=gun:SMG;Kicks=rush
+S;Hawkeye;150,70,220;jump;Arrows=volley;Bomb arrow=ball;Shock arrow=bolt;Grapple=grapple
+S;Doctor Strange/Dr Strange;255,150,40;;Portal=blink;Mandala=shield;Time stone=freeze@70,255,110;Magic bolts=volley
+S;Black Panther;140,70,255;jump,speed,strong,tough;Claws=rush;Pounce=dash;Suit blast=nova;Claw wave=slash
+S;Scarlet Witch/Wanda;255,40,70;tough;Fly=fly;Chaos blast=blast;Mind grip=lift;Hex wave=crush
+S;Vision;255,220,70;strong,tough;Fly=fly;Mind stone=beam;Phase=invis;Solar ball=ball
+S;Captain Marvel/Carol Danvers;255,190,60;speed,strong,tough;Fly=fly;Photon blast=blast;Photon bolts=volley;Binary=nova
+S;Ant-Man/Scott Lang;230,50,50;jump,speed,strong;Shrink=invis;Giant stomp=slam;Ant army=clones;Disc=ball@80,140,255
+S;Falcon/Sam Wilson;230,60,50;tough;Wings=fly;Missiles=volley;Redwing=beam;Dive=slam
+S;Winter Soldier/Bucky;170,180,200;strong,tough;Metal arm=rush;Rifle=gun:CARBINERIFLE;Arm pulse=wave;Launcher=gun:GRENADELAUNCHER
+S;Star-Lord/Peter Quill;255,140,50;jump;Jet boots=fly;Element guns=volley;Ice shot=ice@160,220,255;Gravity mine=tornado
+S;Wolverine/Logan;255,210,40;jump,strong,tough,regen;Claws=rush;Lunge=dash;Claw wave=slash;Berserk=rage
+S;Cyclops/Scott Summers;255,30,30;strong;Optic blast=beam;Mega blast=blast;Wide shot=wave;Ricochet=volley
+S;Storm/Ororo;180,210,255;tough;Fly=fly;Lightning=bolt;Tornado=tornado;Ice storm=ice
+S;Jean Grey/Phoenix;255,120,40;tough;Fly=fly;Mind lift=lift;Mind crush=crush;Phoenix=nova
+S;Magneto;200,60,180;tough;Fly=fly;Metal pull=pull;Metal lift=lift;Crush=crush
+S;Nightcrawler/Kurt Wagner;90,80,220;jump,speed,strong;Bamf=blink;Bamf fists=rush;Smoke=invis;Tail slash=slash
+S;Iceman/Bobby Drake;160,225,255;tough;Freeze=ice;Ice spikes=volley;Ice slide=dash;Ice shield=shield
+S;Deadpool/Wade Wilson;230,40,40;jump,strong,regen;Katanas=slash;Guns=gun:SMG;Teleport=blink;Grenades=ball
+S;Human Torch/Johnny Storm;255,120,20;tough;Flame on=fly;Fireballs=volley;Burn=fire;Supernova=nova
+S;Silver Surfer;210,225,255;strong,tough;Surf=fly;Cosmic blast=blast;Cosmic heal=heal;Time stop=freeze
+S;Ghost Rider;255,110,20;strong,tough,regen;Hellfire=fire;Chain=pull;Penance=crush;Hell bike=car:DAEMON
+S;Moon Knight/Marc Spector;235,235,255;jump,strong,tough;Glide=fly;Moon darts=volley;Moonlight=heal;Crescent=slash
+S;Daredevil/Matt Murdock;220,30,30;jump,strong;Grapple=grapple;Billy club=ball;Radar sense=slow;Fists=rush
+A;Goku/Kakarot;90,180,255;jump,speed,strong,tough;Fly=fly;Kame hame=blast;Spirit bomb=meteor;Teleport=blink
+A;Vegeta;180,120,255;jump,speed,strong,tough;Fly=fly;Galick gun=blast;Final flash=beam@255,240,90;Ki volley=volley
+A;Gohan;255,240,120;jump,speed,strong,tough;Fly=fly;Masenko=blast;Kame hame=beam@90,180,255;Beast=rage
+A;Piccolo;255,230,70;jump,strong,tough,regen;Fly=fly;Beam cannon=beam;Hellzone=volley;Clones=clones
+A;Frieza/Freeza;220,80,255;jump,speed,strong,tough;Fly=fly;Death beam=beam;Death ball=ball@255,120,30;Mind lift=lift
+A;Broly;90,255,90;jump,speed,strong,tough,regen;Fly=fly;Eraser=volley;Omega blast=nova;Rage=rage
+A;Naruto/Naruto Uzumaki;255,150,30;jump,speed,strong,regen;Clones=clones;Rasengan=ball@90,170,255;Nine tails=rage;Shuriken=tornado@150,220,255
+A;Sasuke/Sasuke Uchiha;130,110,255;jump,speed,strong;Chidori=dash;Fireball=ball@255,100,20;Amaterasu=fire@60,20,70;Kirin=bolt
+A;Kakashi;160,210,255;jump,speed,strong;Chidori=dash;Kamui=blink;Water wave=wave@70,150,255;Clones=clones
+A;Itachi;220,30,40;jump,speed;Amaterasu=fire@60,20,70;Tsukuyomi=freeze;Crows=invis;Susanoo=shield@255,90,40
+A;Madara/Madara Uchiha;90,110,255;jump,speed,strong,tough;Meteor=meteor@255,120,40;Susanoo=shield;Fire wave=fire@255,110,30;Susanoo cut=slash
+A;Might Guy/Guy Sensei;90,230,90;jump,speed,strong,tough;Night guy=dash@255,40,40;Eight gates=rage@255,60,60;Kicks=rush;Air tiger=ball@240,240,255
+A;Gaara;220,180,110;tough;Sand ride=fly;Sand coffin=crush;Sand shield=shield;Sand wave=wave
+A;Pain/Nagato;255,140,50;strong,tough;Almighty push=wave;Uni pull=pull;Planet=tornado;Destroy=nova
+A;Luffy/Monkey D Luffy;255,70,50;jump,speed,strong,tough;Gatling=rush;Rocket=grapple;Gear five=rage@255,255,255;Giant pistol=slam
+A;Zoro/Roronoa Zoro;60,210,110;jump,strong,tough;Sword wave=slash;Three swords=rush;Tornado cut=tornado;Lion song=dash
+A;Sanji;255,140,40;jump,speed,strong;Sky walk=fly;Hot kicks=rush;Diable=dash;Fire drop=slam
+A;Ace/Portgas D Ace;255,110,20;jump,tough;Fire fist=blast;Fire pillar=nova;Fire flies=volley;Burn=fire
+A;Whitebeard/Edward Newgate;220,230,255;strong,tough;Quake=crush;Quake punch=wave;Ground break=slam;Air crack=nova
+A;Ichigo/Ichigo Kurosaki;100,160,255;jump,speed,strong,tough;Getsuga=slash;Flash step=blink;Bankai=rage@200,20,40;Cero=blast@255,40,50
+A;Aizen/Sosuke Aizen;170,80,230;speed,strong,tough;Illusion=freeze;Black coffin=crush;Flash step=blink;Vanish=invis
+A;Byakuya/Byakuya Kuchiki;255,150,200;jump,speed;Petals=tornado;Petal storm=volley;Flash step=blink;Pale bolt=bolt@200,220,255
+A;Deku/Izuku Midoriya/Midoriya;70,255,160;jump,speed,strong;Smash=ball;Black whip=grapple;Float=fly;Full cowl=rage
+A;Bakugo/Katsuki Bakugo;255,150,40;jump,strong,tough;Blast jump=fly;AP shot=volley;Howitzer=dash;Explode=nova
+A;Todoroki/Shoto Todoroki;170,225,255;tough;Ice=ice;Fire=fire@255,110,30;Flash fire=blast@255,130,40;Ice wave=wave
+A;All Might;255,220,60;jump,speed,strong,tough;Detroit=ball;Texas=wave;US smash=slam;I am here=shield
+A;Saitama/One Punch Man;255,240,200;jump,speed,strong,tough;Serious punch=blast;Normal punches=rush;Side hops=dash;Table flip=crush
+A;Genos;255,150,50;jump,speed,strong,tough;Incinerate=blast;Boost=fly;Machine gun=rush;Rockets=volley
+A;Tatsumaki/Tornado of Terror;70,255,130;tough;Fly=fly;Lift=lift;Crush=crush;Meteors=meteor
+A;Tanjiro/Tanjiro Kamado;60,150,255;jump,speed,strong;Water wheel=slash;Water dragon=blast;Sun dance=fire@255,110,30;Breathe=heal
+A;Zenitsu;255,230,60;speed,strong;Thunder clap=dash;Six fold=rush;Thunder god=bolt;Dodge=blink
+A;Inosuke;110,140,220;jump,speed,strong,tough;Fangs=rush;Boar rush=dash;Blade toss=slash;Sense=slow
+A;Rengoku/Kyojuro Rengoku;255,110,30;jump,speed,strong;Flame tiger=blast;Fire slash=slash;Ninth form=dash;Set heart=rage
+A;Nezuko;255,110,170;jump,speed,strong,regen;Blood burst=nova;Kick=rush;Burn=fire;Shrink=invis
+A;Gojo/Satoru Gojo;110,170,255;jump,speed,strong,tough;Blue=pull@50,110,255;Red=ball@255,40,40;Purple=blast@170,60,255;Domain=freeze@240,240,255
+A;Sukuna/Ryomen Sukuna;255,40,50;jump,speed,strong,tough,regen;Cleave=slash;Shrine=tornado;Fire arrow=blast@255,120,30;Heal=heal
+A;Yuji/Yuji Itadori;70,120,255;jump,speed,strong,tough;Black flash=dash@200,20,40;Divergent=rush;Ground hit=slam;Shock=wave
+A;Megumi/Megumi Fushiguro;70,80,160;jump,speed;Divine dogs=clones;Nue=bolt@255,230,90;Toad=pull;Shadow=invis
+A;Jotaro/Jotaro Kujo;170,90,255;strong,tough;Ora ora=rush;Time stop=freeze;Star finger=beam;Star jump=slam
+A;Dio/Dio Brando;255,215,60;jump,strong,tough,regen;Time stop=freeze;Muda muda=rush;Knives=volley@220,220,235;Drain=drain@220,20,40
+A;Giorno/Giorno Giovanna;255,200,80;strong;Muda muda=rush;Life heal=heal;Requiem=slow;Life shot=volley
+A;Eren/Eren Yeager;255,200,90;jump,strong,tough,regen;Titan blast=nova;ODM hook=grapple;Titan punch=slam;Rumbling=crush
+A;Levi/Levi Ackerman;200,215,230;jump,speed,strong;ODM hook=grapple;Spin cut=rush;Air slash=slash;Spears=ball@255,140,50
+A;Gon/Gon Freecss;255,180,60;jump,speed,strong,tough;Rock=dash;Paper=ball;Scissors=slash;Adult gon=rage
+A;Killua/Killua Zoldyck;170,210,255;jump,speed,strong;God speed=dash;Lightning palm=rush;Thunder bolt=bolt;Vanish=invis
+A;Netero/Isaac Netero;255,210,90;jump,speed,strong;Hundred hands=rush;Zero hand=blast;Giant palm=crush;Prayer=heal
+A;Meliodas;110,40,170;jump,speed,strong,tough,regen;Full counter=shield;Hellblaze=fire@70,20,110;Clones=clones;Assault=rage
+A;Escanor;255,190,50;strong,tough;Cruel sun=meteor;Sun blast=nova;Divine axe=slam;The one=rage
+A;Natsu/Natsu Dragneel;255,100,30;jump,speed,strong,tough;Dragon roar=blast;Iron fist=rush;Fire wings=slash;Dragon force=rage
+A;Sung Jinwoo/Jinwoo/Jin Woo;110,70,255;jump,speed,strong,tough;Shadow army=clones;Shadow swap=blink;Dagger rush=rush;Ruler lift=lift
